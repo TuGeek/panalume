@@ -10,6 +10,10 @@
     attributes: { rooms: [{ id: 17, name: 'Gallery' }] } });
   states.set('vacuum.robot', { entity_id: 'vacuum.robot', state: 'docked',
     attributes: { pmap0_id: 'demo', supported_features: 15644 } });
+  for (const id of ['script.demo', 'sensor.robot_battery', 'sensor.demo_battery', 'sensor.robot_error_message']) {
+    states.set(id, { entity_id: id, state: 'off', attributes: { friendly_name: id } });
+  }
+  window.robotState = state => states.set('vacuum.robot', { ...states.get('vacuum.robot'), state });
   conn.connected = true;
   mount(Fixture, { target: document.querySelector('#fixture') });
 </script>

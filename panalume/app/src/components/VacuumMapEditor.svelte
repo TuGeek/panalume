@@ -1,23 +1,25 @@
 <script>
   import { t, ent } from '../lib/tpl.js';
   import { conn } from '../lib/ha.svelte.js';
-  import { mappedRooms, mapSource, robotTargets } from '../lib/vacuum.js';
+  import { mappedRooms, mapSource, robotTargets, isRest980 } from '../lib/vacuum.js';
+  import { manualRooms } from '../lib/vacuumScript.js';
   import { rectangle, validPolygon } from '../lib/roomGeometry.js';
 
   let { obj, onupdate } = $props();
   const src = $derived(mapSource(obj));
   const regions = $derived(Array.isArray(obj.map_regions) ? obj.map_regions.filter(r => r?.id && validPolygon(r.points)) : []);
+  const script = $derived(obj.room_action?.script);
   const robot = $derived(obj.interactive_map ? ent(obj.entity) : null);
-  const rest980 = $derived(robot?.attributes.pmap0_id != null && !(robot.attributes.supported_features & 16384));
-  const targets = $derived(rest980 ? robotTargets(robot) : []);
+  const rest980 = $derived(!script && isRest980(robot) && !(robot.attributes.supported_features & 16384));
+  const targets = $derived(script ? manualRooms(obj.room_action) : rest980 ? robotTargets(robot) : []);
   let mapped = $state([]);
-  const rooms = $derived(mapped.length ? mapped : targets);
+  const rooms = $derived(script || rest980 ? targets : mapped);
   let id = $state(''), tool = $state('Rectangle');
   let points = $state([]), cursor = $state([.5, .5]), loaded = $state(false);
   const shape = $derived(tool === 'Rectangle' && points.length === 2 ? rectangle(points) : points);
   $effect(() => {
     const entity = t(obj.entity);
-    if (!obj.interactive_map || !entity || !conn.connected || rest980) return;
+    if (!obj.interactive_map || !entity || !conn.connected || script || rest980) return;
     let live = true;
     mappedRooms(entity).then(list => {
       if (!live) return;
@@ -61,18 +63,20 @@
   {#if !src}
     Choose a map image or enter a custom URL.
   {:else if !rooms.length}
-    {#if rest980}
+    {#if script}
+      Add the room names and IDs accepted by your script above.
+    {:else if rest980}
       Waiting for room and zone selectors on the vacuum device. Check that they are enabled in Home Assistant.
     {:else}
       Match rooms to areas in Home Assistant’s vacuum settings or select the physical REST980 vacuum.
     {/if}
   {:else}
     <div class="row">
-      <select id="map_regions" aria-label={rest980 ? 'Robot room or zone' : 'Mapped area'} bind:value={id} onchange={() => points = []}>
+      <select id="map_regions" aria-label={script ? 'Script room or zone' : rest980 ? 'Robot room or zone' : 'Mapped area'} bind:value={id} onchange={() => points = []}>
         {#if targets.length}
           {#each [false, true] as zone}
             <optgroup label={zone ? 'Zones' : 'Rooms'}>
-              {#each targets.filter(r => r.zone === zone) as room}<option value={room.id}>{room.name}</option>{/each}
+              {#each targets.filter(r => !!r.zone === zone) as room}<option value={room.id}>{room.name}{script ? ` (${room.id})` : ''}</option>{/each}
             </optgroup>
           {/each}
         {:else}
@@ -102,7 +106,7 @@
       <button type="button" disabled={!loaded || !id || !validPolygon(shape)} onclick={save}>{regions.some(r => r.id === id) ? 'Replace' : 'Save'} region</button>
     </div>
   {/if}
-  {#if regions.length && !rest980}
+  {#if regions.length && !script && !rest980}
     <p>Optional: give rooms the same group name to select them together in Groups mode.</p>
   {/if}
   {#each regions as region (region.id)}
@@ -118,7 +122,7 @@
             <option value={target.id}>{target.zone ? 'Zone' : 'Room'} · {target.name}</option>
           {/each}
         </select>
-      {:else if !rest980}
+      {:else if !script && !rest980}
       <input type="text" placeholder="Group name" aria-label="Group for {region.id}" value={region.group || ''}
         onchange={ev => {
           const group = ev.currentTarget.value.trim();

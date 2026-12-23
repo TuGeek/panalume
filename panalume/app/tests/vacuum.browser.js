@@ -204,6 +204,64 @@ try {
     { domain: 'select', service: 'select_option', target: { entity_id: ['select.desk'] }, service_data: { option: 'One Pass' } },
     { domain: 'vacuum', service: 'start', target: { entity_id: 'vacuum.robot' }, service_data: {} },
   ]);
+  await page.evaluate(() => { window.calls = []; });
+  const chooseEntity = async (selector, id) => {
+    const input = el(selector + ' .ep input');
+    await input.focus();
+    await input.fill(id);
+    await input.press('Enter');
+    await input.blur();
+  };
+  await chooseEntity('.entity', 'vacuum.demo');
+  assert.equal(await page.evaluate(() => window.settings().battery), 'sensor.demo_battery');
+  await chooseEntity('.entity', 'vacuum.robot');
+  assert.equal(await page.evaluate(() => window.settings().battery), 'sensor.robot_battery');
+  await page.evaluate(() => window.update({ battery: 'sensor.manual', error: '' }));
+  await page.getByText('Auto-detect entities').click();
+  assert.equal(await page.evaluate(() => window.settings().battery), 'sensor.manual');
+  assert.equal(await page.evaluate(() => window.settings().error), 'sensor.robot_error_message');
+  await chooseEntity('.room_action', 'script.demo');
+  await page.getByLabel('Send numeric IDs').check();
+  for (const [name, id] of [['Gallery', '12'], ['Desk', '0']]) {
+    await page.getByLabel('Room name', { exact: true }).fill(name);
+    await page.getByLabel('Room ID', { exact: true }).fill(id);
+    if (id === '0') await page.getByLabel('Saved zone').check();
+    await page.getByText('Add room or zone', { exact: true }).click();
+  }
+  await el('[aria-label="Reassign select.gallery"]').selectOption('12');
+  await el('[aria-label="Reassign select.desk"]').selectOption('0');
+  await mode.selectOption({ label: 'Zones' });
+  await tap('.stage img', .25, .35);
+  await mode.selectOption({ label: 'Rooms' });
+  await el('.rooms button').first().click();
+  assert.deepEqual(await el('.overlay b').allTextContents(), ['2']);
+  assert.deepEqual(await page.evaluate(() => window.calls), []);
+  await el('.main').click();
+  assert.deepEqual(await page.evaluate(() => window.calls), [{
+    domain: 'script', service: 'turn_on', target: { entity_id: 'script.demo' },
+    service_data: { variables: { rooms: [0, 12] } },
+  }]);
+  await page.evaluate(() => window.robotState('cleaning'));
+  await el('.main').click();
+  await page.getByText('Dock', { exact: true }).click();
+  await page.evaluate(() => window.robotState('docked'));
+  await el('.main').click();
+  assert.deepEqual(await page.evaluate(() => window.calls.slice(1)), ['pause','return_to_base','start'].map(service =>
+    ({ domain: 'vacuum', service, target: { entity_id: 'vacuum.robot' }, service_data: {} })));
+  await page.getByLabel('Send numeric IDs').uncheck();
+  await page.getByPlaceholder('rooms', { exact: true }).fill('places');
+  await page.getByPlaceholder('rooms', { exact: true }).blur();
+  await page.evaluate(() => window.update({ interactive_map: false }));
+  await el('.rooms button').first().click();
+  await el('.main').click();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
+    domain: 'script', service: 'turn_on', target: { entity_id: 'script.demo' },
+    service_data: { variables: { places: ['12'] } },
+  });
+  await page.evaluate(() => window.update({ interactive_map: true }));
+  await el('.room_action .clear').click();
+  await el('#map_regions optgroup[label=Zones] option').first().waitFor({ state: 'attached' });
+  assert.equal(await el('#map_regions optgroup[label=Zones] option').count(), 2);
   assert.deepEqual(errors, []);
   console.log('Vacuum browser checks passed');
 } finally {

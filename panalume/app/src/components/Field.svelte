@@ -6,26 +6,43 @@
   import PeopleEditor from './PeopleEditor.svelte';
   import HaViewPicker from './HaViewPicker.svelte';
   import MarkerEditor from './MarkerEditor.svelte';
+  import VacuumScriptEditor from './VacuumScriptEditor.svelte';
+  import { vacuumSettings } from '../lib/vacuum.js';
   import VacuumMapEditor from './VacuumMapEditor.svelte';
   import AreaStatusEditor from './AreaStatusEditor.svelte';
   import ChipEditor from './ChipEditor.svelte';
   import Icon from './Icon.svelte';
-  import { states } from '../lib/ha.svelte.js';
+  import { states, toast } from '../lib/ha.svelte.js';
   import { changed, app, viewName } from '../lib/config.svelte.js';
   import { isTpl } from '../lib/tpl.js';
   import { name } from '../lib/entity.js';
   let { obj, f, onset, hide = null, ontoggle } = $props();
   const set = (v) => { if (onset) return onset(v); obj[f.key] = v; changed(); };
+  function detect(entity, report = false) {
+    if (!entity) return set('');
+    const settings = vacuumSettings(obj, entity);
+    Object.assign(obj, settings);
+    if (report) {
+      const n = Object.keys(settings.vacuum_auto).length;
+      toast(n ? `Auto-detected ${n} vacuum settings` : 'No additional matching entities found');
+    }
+    changed();
+  }
   // Ready-made colours for colour-button settings (click to add / remove, in order).
   const PALETTE = [['Red', '#ff4d4d'], ['Orange', '#ff9a3c'], ['Amber', '#ffc861'], ['Yellow', '#fff35c'], ['Lime', '#b6f25c'], ['Green', '#5bd88f'], ['Teal', '#2ed3c4'], ['Cyan', '#4fe0ff'],
     ['Sky blue', '#4fb4ff'], ['Blue', '#4f6bff'], ['Indigo', '#7a6bff'], ['Purple', '#b48cff'], ['Magenta', '#ff5cd6'], ['Pink', '#ff8fb1'], ['Warm white', '#ffd7a8'], ['Cool white', '#e6f0ff']];
   const hex = (v) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : '#7aa2ff');
 </script>
 
-<div class="field" class:wide={f.type === 'vacuum-map' || f.type === 'textarea' || f.type === 'entities' || f.type === 'cards' || f.type === 'people' || f.type === 'views' || f.type === 'area-status'}>
+<div class="field" class:wide={f.type === 'vacuum-script' || f.type === 'vacuum-map' || f.type === 'textarea' || f.type === 'entities' || f.type === 'cards' || f.type === 'people' || f.type === 'views' || f.type === 'area-status'}>
   {#if f.type !== 'bool'}<label for={f.key}>{f.label}{#if isTpl(obj[f.key])}<span class="tpl">template</span>{/if}
     {#if ontoggle}<button type="button" class="eye" class:off={hide} title={hide ? 'Hidden on the card — click to show' : 'Shown on the card — click to hide'} onclick={ontoggle}><Icon icon={hide ? 'mdi:eye-off-outline' : 'mdi:eye'} size="15px" /></button>{/if}</label>{/if}
-  {#if f.type === 'vacuum-map'}
+  {#if f.detectVacuum}
+    <EntityPicker bind:value={() => obj.entity || '', detect} domain="vacuum" />
+    <button type="button" class="detect" disabled={!obj.entity} onclick={() => detect(obj.entity, true)}>Auto-detect entities</button>
+  {:else if f.type === 'vacuum-script'}
+    <VacuumScriptEditor action={obj[f.key]} onupdate={set} />
+  {:else if f.type === 'vacuum-map'}
     {#key obj.entity + ':' + (obj.map_url || obj.map_image)}
       <VacuumMapEditor {obj} onupdate={set} />
     {/key}
@@ -111,6 +128,7 @@
 </div>
 
 <style>
+  .detect { padding: 8px; min-height: 38px; border: 0; border-radius: 8px; background: rgba(128,128,128,.18); color: inherit; }
   .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   label { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
   .hint { font-size: 11px; color: var(--muted); opacity: .8; line-height: 1.35; }

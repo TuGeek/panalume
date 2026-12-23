@@ -1,4 +1,6 @@
-import { send, haImage, renderTemplate } from './ha.svelte.js';
+import { states, send, haImage, renderTemplate } from './ha.svelte.js';
+import { deviceSiblings, entityPlatform } from './names.svelte.js';
+import { detectVacuum, mergeVacuum } from './vacuumDiscovery.js';
 import { ent, t } from './tpl.js';
 import { TARGETS, parseTargets } from './vacuumTargets.js';
 
@@ -23,7 +25,24 @@ export function mapSource(props, tick = 0) {
   return `${url}${url.includes('?') ? '&' : '?'}t=${tick}`;
 }
 
+export function isRest980(entity) {
+  return !!entity && (entity.attributes.pmap0_id != null || entityPlatform(entity.entity_id) === 'roomba_rest980');
+}
+
 export function robotTargets(entity) {
-  if (!entity || entity.attributes.pmap0_id == null) return [];
+  if (!isRest980(entity)) return [];
   return parseTargets(renderTemplate(TARGETS, { robot: entity.entity_id }));
+}
+
+export function vacuumSettings(props, entity) {
+  const detected = detectVacuum(entity, states, deviceSiblings(entity), entityPlatform(entity));
+  return mergeVacuum(props, entity, detected);
+}
+
+export function autofill() {
+  const ids = [...states.keys()].filter(id => id.startsWith('vacuum.')).sort();
+  const available = ids.filter(id => !['unknown', 'unavailable'].includes(states.get(id).state));
+  const entity = available.find(id => states.get(id).attributes.pmap0_id != null || deviceSiblings(id).length > 1)
+    || available[0] || ids[0];
+  return entity ? vacuumSettings({}, entity) : {};
 }

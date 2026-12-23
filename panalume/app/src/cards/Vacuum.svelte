@@ -1,28 +1,6 @@
 <script module>
-  import { states } from '../lib/ha.svelte.js';
-  // Finds the vacuum, and the battery / area / time / error sensors and map
-  // some integrations (Roborock, Ecovacs, Dreame, Valetudo…) add next to it.
-  function autofill() {
-    const ids = [...states.keys()].filter((id) => id.startsWith('vacuum.')).sort();
-    const v = ids.find((id) => states.get(id)?.state !== 'unavailable') || ids[0];
-    if (!v) return {};
-    const p = v.slice(7);
-    const first = (...n) => n.map((x) => `sensor.${p}_${x}`).find((id) => states.has(id)) || '';
-    const sel = ['selected_map', 'map', 'current_map'].map((x) => `select.${p}_${x}`).find((id) => states.has(id)) || '';
-    const mode = [`select.${p}_cleaning_mode`].find((id) => states.has(id)) || '';
-    // Dreame / Xiaomi: camera.<vacuum>_map; Roborock: image.<vacuum>_<map name>.
-    const pic = [`camera.${p}_map`, `image.${p}_map`].find((id) => states.has(id)) || [...states.keys()].find((id) => id.startsWith(`image.${p}_`) || (states.get(v)?.attributes.pmap0_id != null && id.startsWith(`camera.${p}_`))) || '';
-    return {
-      entity: v,
-      battery: first('battery', 'battery_level'),
-      area: first('cleaned_area', 'cleaning_area', 'last_clean_area', 'total_cleaned_area'),
-      time: first('cleaning_time', 'cleaning_duration', 'last_clean_duration', 'job_elapsed_time'),
-      error: first('error', 'vacuum_error', 'error_message'),
-      map: sel,
-      map_image: pic,
-      clean_mode: mode,
-    };
-  }
+  import { autofill } from '../lib/vacuum.js';
+  import { manualRooms, scriptRequest } from '../lib/vacuumScript.js';
   export const meta = {
     type: 'vacuum', name: 'Robot vacuum', icon: 'mdi:robot-vacuum', category: 'Controls',
     size: { w: 300, h: 250 }, tap: 'none', hold: 'more-info',
@@ -33,7 +11,7 @@
       { key: 'controls', label: 'Start / pause / dock', section: 'controls' }, { key: 'fan', label: 'Suction power', section: 'fan' }, { key: 'cleanmode', label: 'Cleaning mode', section: 'cleanmode' }, { key: 'map', label: 'Map', section: 'map' }, { key: 'rooms', label: 'Rooms' }, { key: 'locate', label: 'Locate (beep)', section: 'locate' },
     ],
     fields: [
-      { key: 'entity', label: 'Vacuum', type: 'entity', domain: 'vacuum', hint: 'Rooms to clean appear on the card when the vacuum\'s rooms are matched to Home Assistant areas (in the vacuum\'s settings in Home Assistant), or come from the Dreame integration. For REST980 rooms and zones, choose the physical vacuum and enable map selection.' },
+      { key: 'entity', label: 'Vacuum', type: 'entity', domain: 'vacuum', detectVacuum: true, hint: 'Rooms to clean appear on the card when the vacuum\'s rooms are matched to Home Assistant areas (in the vacuum\'s settings in Home Assistant), or come from the Dreame integration. For REST980 rooms and zones, choose the physical vacuum and enable map selection.' },
       { key: 'name', label: 'Name', type: 'text' },
       { key: 'big_rooms', label: 'Large room buttons (easier to tap)', type: 'bool' },
       { key: 'battery', label: 'Battery (optional, uses the vacuum\'s own if it has one)', type: 'entity', domain: 'sensor', section: 'battery' },
@@ -44,6 +22,7 @@
       { key: 'map', label: 'Map picker (optional, e.g. a Roborock\'s selected map)', type: 'entity', domain: 'select', section: 'map' },
       { key: 'map_image', label: 'Map image (optional, e.g. the vacuum\'s map camera)', type: 'entity', domain: ['camera', 'image'], section: 'map' },
       { key: 'map_url', label: 'Custom map URL (overrides map image)', type: 'text', section: 'map' },
+      { key: 'room_action', label: 'Room cleaning script (optional)', type: 'vacuum-script' },
       { key: 'interactive_map', label: 'Select rooms on the map', type: 'bool' },
       { key: 'map_regions', label: 'Room regions', type: 'vacuum-map' },
       { key: 'hide_room_chips', label: 'Hide room buttons on interactive maps', type: 'bool' },
@@ -96,12 +75,12 @@
   const call = (svc, data = {}) => e && callService('vacuum', svc, data, { entity_id: e.entity_id });
   const startSvc = $derived(!feat || (feat & START) === START ? 'start' : 'turn_on');
 
-  // Rooms. Home Assistant's own "clean area" first: the vacuum's rooms matched
-  // to HA areas in its settings. Otherwise the room list the Dreame
-  // integration puts on the vacuum (for the selected map).
+  // An explicit room script replaces only targeted cleaning. Otherwise use
+  // HA area mappings, REST980 selectors or the integration's Dreame segments.
   let areaRooms = $state(null);
   const entityId = $derived(e?.entity_id);
-  const byArea = $derived(show('rooms') && can(CLEAN_AREA, true));
+  const script = $derived(props.room_action?.script);
+  const byArea = $derived(!script && show('rooms') && can(CLEAN_AREA, true));
   $effect(() => {
     areaRooms = null;
     if (!entityId || !byArea || !conn.connected) return;
@@ -116,14 +95,19 @@
     return Array.isArray(list) ? list.filter((x) => x?.id != null).map((x) => ({ id: x.id, name: x.name || `Room ${x.id}` })) : [];
   });
   const viaArea = $derived(!!areaRooms?.length);
-  const targets = $derived(props.interactive_map && !byArea && show('rooms') ? robotTargets(e) : []);
-  const rooms = $derived(!show('rooms') || dead ? [] : viaArea ? areaRooms : targets.length ? targets : dreameRooms);
+  const targets = $derived(!script && props.interactive_map && !byArea && show('rooms') ? robotTargets(e) : []);
+  const rooms = $derived.by(() => {
+    if (!show('rooms') || dead) return [];
+    if (script) return manualRooms(props.room_action);
+    if (viaArea) return areaRooms;
+    return targets.length ? targets : dreameRooms;
+  });
   let preparing = $state(false);
   let mode = $state('rooms');
-  const hasZones = $derived(targets.some(r => r.zone));
-  const hasRooms = $derived(targets.some(r => !r.zone));
+  const hasZones = $derived(rooms.some(r => r.zone));
+  const hasRooms = $derived(rooms.some(r => !r.zone));
   const split = $derived(hasZones && hasRooms);
-  const visibleRooms = $derived(split ? rooms.filter(r => r.zone === (mode === 'zones')) : rooms);
+  const visibleRooms = $derived(split ? rooms.filter(r => !!r.zone === (mode === 'zones')) : rooms);
   // Picked rooms, in the order they were tapped (that's the cleaning order).
   let picked = $state([]);
   const chosen = $derived(picked.filter((id) => rooms.some((r) => r.id === id)));
@@ -134,13 +118,14 @@
       : [...chosen, ...ids.filter(x => !chosen.includes(x))];
   }
   $effect(() => { if (cleaning) picked = []; });
-  $effect(() => { entityId; picked = []; mode = 'rooms'; });
+  $effect(() => { entityId; script; picked = []; mode = 'rooms'; });
   async function cleanRooms() {
-    if (targets.length) {
+    if (script || targets.length) {
       const robot = entityId;
       preparing = true;
       try {
-        await cleanTargets(robot, [...chosen], () =>
+        if (script) await send(scriptRequest(props.room_action, chosen));
+        else await cleanTargets(robot, [...chosen], () =>
           entityId === robot && conn.connected && !dead && !cleaning && st !== 'returning' ? targets : [], send);
         picked = [];
       } catch (error) {
@@ -182,7 +167,7 @@
     return () => clearInterval(iv);
   });
   const mapUrl = $derived(show('map') ? mapSource(props, tick) : '');
-  const regions = $derived(props.interactive_map && (viaArea || targets.length) && Array.isArray(props.map_regions)
+  const regions = $derived(props.interactive_map && (script || viaArea || targets.length) && Array.isArray(props.map_regions)
     ? props.map_regions.filter(r => rooms.some(room => room.id === r?.id) && validPolygon(r.points)) : []);
   const visibleRegions = $derived(regions.filter(r => visibleRooms.some(room => room.id === r.id)));
   let mapReady = $state(false);
@@ -204,7 +189,7 @@
   // Manual groups are only used for HA area mappings.
   const groups = $derived.by(() => {
     const byName = new Map();
-    for (const { id, group } of targets.length ? [] : regions) {
+    for (const { id, group } of viaArea ? regions : []) {
       if (typeof group !== 'string' || !group.trim()) continue;
       if (!byName.has(group)) byName.set(group, { name: group, ids: [] });
       const ids = byName.get(group).ids;
