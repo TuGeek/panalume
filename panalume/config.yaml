@@ -1,9 +1,8 @@
-name: Panalume
-version: "0.44.1"
-slug: panalume
-description: Glassy, fast, drag-and-drop Home Assistant dashboard — free layout, templated cards, Octopus energy cards
-url: https://github.com/leacho73/panalume
-image: "ghcr.io/leacho73/{arch}-panalume"
+name: Panalume i18n (TuGeek)
+version: "0.44.2"
+slug: panalume_i18n
+description: Unofficial Panalume dashboard with English and Spanish support. Built locally from the TuGeek fork.
+url: https://github.com/TuGeek/panalume/tree/ha-i18n
 arch:
   - aarch64
   - amd64
@@ -11,7 +10,7 @@ init: false
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:greenhouse
-panel_title: Panalume
+panel_title: Panalume i18n (TuGeek)
 panel_admin: false
 homeassistant_api: true
 hassio_api: true

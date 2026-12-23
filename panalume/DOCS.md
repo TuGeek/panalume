@@ -1,6 +1,10 @@
-# Panalume
+# Panalume i18n (TuGeek)
 
-Open **Panalume** in the HA sidebar. Press the faint pencil (top-right) or **E** to edit.
+This unofficial build uses the ha-i18n branch of the TuGeek fork. Add `https://github.com/TuGeek/panalume#ha-i18n` to the Home Assistant app store repositories. The initial local build can take several minutes.
+
+This installation has its own data. Export your dashboard from the original app and import it here before removing any previous installation. Change the language under **Layout → Language**.
+
+Open **Panalume i18n (TuGeek)** in the HA sidebar. Press the faint pencil (top-right) or **E** to edit.
 
 - **Add** cards from the panel; drag to move (between sidebar and main area too), drag any edge/corner to resize. Shift = 1px precision, arrows nudge, Delete, Ctrl+D duplicate, Ctrl+Z undo.
 - **Card → Content / Style / Actions / Size**: any text field can be an HA template (`{{ states('sensor.x') }}`), including colours and styling.
