@@ -8,6 +8,8 @@
   states.set('image.demo', { entity_id: 'image.demo', state: 'ok', attributes: { entity_picture: '/local/demo.svg' } });
   states.set('vacuum.legacy', { entity_id: 'vacuum.legacy', state: 'idle',
     attributes: { rooms: [{ id: 17, name: 'Gallery' }] } });
+  states.set('vacuum.robot', { entity_id: 'vacuum.robot', state: 'docked',
+    attributes: { pmap0_id: 'demo', supported_features: 15644 } });
   conn.connected = true;
   mount(Fixture, { target: document.querySelector('#fixture') });
 </script>

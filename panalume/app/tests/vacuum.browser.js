@@ -14,10 +14,31 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
     window.calls = [];
+    const targets = ['gallery', 'desk', 'bench'].map((name, i) => ({
+      id: 'select.' + name, name, zone: i > 0, state: i === 2 ? 'Two Passes' : "Don't Clean",
+      options: ["Don't Clean", 'One Pass', 'Two Passes'],
+    }));
     window.WebSocket = class {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      readyState = 1;
+      publish() {
+        this.onmessage({ data: JSON.stringify({ type: 'event', id: this.subscription,
+          event: { result: JSON.stringify(targets) } }) });
+      }
       send(raw) {
         const { type, id, ...data } = JSON.parse(raw);
-        if (type === 'call_service') window.calls.push(data);
+        if (type === 'render_template' && data.variables.robot === 'vacuum.robot') {
+          this.subscription = id;
+          queueMicrotask(() => this.publish());
+        }
+        if (type === 'call_service') {
+          window.calls.push(data);
+          if (data.domain === 'select') {
+            for (const r of targets) if (data.target.entity_id.includes(r.id)) r.state = data.service_data.option;
+            queueMicrotask(() => this.publish());
+          }
+        }
         const ids = ['gallery', 'studio', 'lobby', 'workshop', 'courtyard', 'shop', 'cafe'];
         const result = type === 'config/area_registry/list'
           ? ids.map(area_id => ({ area_id, name: area_id }))
@@ -108,7 +129,7 @@ try {
   }
   const mode = el('[aria-label="Select by"]');
   await studio.click();
-  await mode.selectOption({ label: 'Areas' });
+  await mode.selectOption({ label: 'Groups' });
   const day = el('.rooms button').filter({ hasText: 'Day' });
   assert.equal(await day.getAttribute('aria-pressed'), 'mixed');
   await tap('.stage img', .25, .5);
@@ -153,6 +174,36 @@ try {
     domain: 'dreame_vacuum', service: 'vacuum_clean_segment', service_data: { segments: [17] },
     target: { entity_id: 'vacuum.legacy' },
   });
+  await page.evaluate(() => {
+    window.calls = [];
+    // The zone is nested inside the room. Only one should receive the tap.
+    window.update({ entity: 'vacuum.robot', hide_room_chips: false, map_regions: [
+      { id: 'old_area', points: [[0,0],[1,0],[1,1],[0,1]] },
+      { id: 'select.desk', points: [[.1,.1],[.5,.1],[.5,.8],[.1,.8]] },
+    ] });
+  });
+  await el('#map_regions optgroup[label=Zones] option').first().waitFor({ state: 'attached' });
+  assert.equal(await el('#map_regions optgroup[label=Zones] option').count(), 2);
+  await el('[aria-label="Reassign old_area"]').selectOption('select.gallery');
+  assert.deepEqual(await page.evaluate(() => window.regions()[0].points), [[0,0],[1,0],[1,1],[0,1]]);
+  await el('.overlay button').first().waitFor();
+  await tap('.stage img', .25, .35);
+  assert.match(await el('.main').innerText(), /Clean gallery/);
+  await mode.selectOption({ label: 'Zones' });
+  await tap('.stage img', .25, .35);
+  assert.deepEqual(await el('.overlay b').allTextContents(), ['2']);
+  assert.equal(await el('.rooms button').first().getAttribute('aria-pressed'), 'true');
+  await mode.selectOption({ label: 'Rooms' });
+  await tap('.stage img', .25, .35);
+  assert.match(await el('.main').innerText(), /Clean desk/);
+  assert.deepEqual(await page.evaluate(() => window.calls), []);
+  await el('.main').tap();
+  await page.waitForFunction(() => window.calls.length === 3);
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    { domain: 'select', service: 'select_option', target: { entity_id: ['select.bench'] }, service_data: { option: "Don't Clean" } },
+    { domain: 'select', service: 'select_option', target: { entity_id: ['select.desk'] }, service_data: { option: 'One Pass' } },
+    { domain: 'vacuum', service: 'start', target: { entity_id: 'vacuum.robot' }, service_data: {} },
+  ]);
   assert.deepEqual(errors, []);
   console.log('Vacuum browser checks passed');
 } finally {

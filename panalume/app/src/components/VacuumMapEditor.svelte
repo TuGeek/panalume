@@ -1,25 +1,33 @@
 <script>
-  import { t } from '../lib/tpl.js';
+  import { t, ent } from '../lib/tpl.js';
   import { conn } from '../lib/ha.svelte.js';
-  import { mappedRooms, mapSource } from '../lib/vacuum.js';
+  import { mappedRooms, mapSource, robotTargets } from '../lib/vacuum.js';
   import { rectangle, validPolygon } from '../lib/roomGeometry.js';
 
   let { obj, onupdate } = $props();
   const src = $derived(mapSource(obj));
   const regions = $derived(Array.isArray(obj.map_regions) ? obj.map_regions.filter(r => r?.id && validPolygon(r.points)) : []);
-  let rooms = $state([]), id = $state(''), tool = $state('Rectangle');
+  const robot = $derived(obj.interactive_map ? ent(obj.entity) : null);
+  const rest980 = $derived(robot?.attributes.pmap0_id != null && !(robot.attributes.supported_features & 16384));
+  const targets = $derived(rest980 ? robotTargets(robot) : []);
+  let mapped = $state([]);
+  const rooms = $derived(mapped.length ? mapped : targets);
+  let id = $state(''), tool = $state('Rectangle');
   let points = $state([]), cursor = $state([.5, .5]), loaded = $state(false);
   const shape = $derived(tool === 'Rectangle' && points.length === 2 ? rectangle(points) : points);
   $effect(() => {
     const entity = t(obj.entity);
-    if (!obj.interactive_map || !entity || !conn.connected) return;
+    if (!obj.interactive_map || !entity || !conn.connected || rest980) return;
     let live = true;
     mappedRooms(entity).then(list => {
       if (!live) return;
-      rooms = list;
-      id = list[0]?.id || '';
-    }, () => { if (live) rooms = []; });
+      mapped = list;
+    }, () => { if (live) mapped = []; });
     return () => { live = false; };
+  });
+
+  $effect(() => {
+    if (!rooms.some(room => room.id === id)) id = rooms[0]?.id || '';
   });
 
   const clamp = n => Math.round(Math.max(0, Math.min(1, n)) * 10000) / 10000;
@@ -53,11 +61,23 @@
   {#if !src}
     Choose a map image or enter a custom URL.
   {:else if !rooms.length}
-    Match rooms to areas in Home Assistant’s vacuum settings to draw regions.
+    {#if rest980}
+      Waiting for room and zone selectors on the vacuum device. Check that they are enabled in Home Assistant.
+    {:else}
+      Match rooms to areas in Home Assistant’s vacuum settings or select the physical REST980 vacuum.
+    {/if}
   {:else}
     <div class="row">
-      <select id="map_regions" aria-label="Mapped area" bind:value={id} onchange={() => points = []}>
-        {#each rooms as room}<option value={room.id}>{room.name} ({room.id})</option>{/each}
+      <select id="map_regions" aria-label={rest980 ? 'Robot room or zone' : 'Mapped area'} bind:value={id} onchange={() => points = []}>
+        {#if targets.length}
+          {#each [false, true] as zone}
+            <optgroup label={zone ? 'Zones' : 'Rooms'}>
+              {#each targets.filter(r => r.zone === zone) as room}<option value={room.id}>{room.name}</option>{/each}
+            </optgroup>
+          {/each}
+        {:else}
+          {#each rooms as room}<option value={room.id}>{room.name} ({room.id})</option>{/each}
+        {/if}
       </select>
       <select aria-label="Shape" bind:value={tool} onchange={() => points = []}>
         <option>Rectangle</option><option>Polygon</option>
@@ -82,17 +102,29 @@
       <button type="button" disabled={!loaded || !id || !validPolygon(shape)} onclick={save}>{regions.some(r => r.id === id) ? 'Replace' : 'Save'} region</button>
     </div>
   {/if}
-  {#if regions.length}
-    <p>Optional: give rooms the same group name to select them together in Areas mode.</p>
+  {#if regions.length && !rest980}
+    <p>Optional: give rooms the same group name to select them together in Groups mode.</p>
   {/if}
   {#each regions as region (region.id)}
     <div class="row">
       <span>{rooms.find(r => r.id === region.id)?.name || region.id}</span>
+      {#if targets.length && !targets.some(r => r.id === region.id)}
+        <select aria-label="Reassign {region.id}" value="" onchange={ev => {
+          const next = ev.currentTarget.value;
+          if (next) onupdate(regions.map(r => r.id === region.id ? { ...r, id: next } : r));
+        }}>
+          <option value="">Reassign region…</option>
+          {#each targets.filter(r => !regions.some(saved => saved.id === r.id)) as target}
+            <option value={target.id}>{target.zone ? 'Zone' : 'Room'} · {target.name}</option>
+          {/each}
+        </select>
+      {:else if !rest980}
       <input type="text" placeholder="Group name" aria-label="Group for {region.id}" value={region.group || ''}
         onchange={ev => {
           const group = ev.currentTarget.value.trim();
           onupdate(regions.map(r => r.id === region.id ? { ...r, group } : r));
         }} />
+      {/if}
       <button type="button" aria-label="Remove {region.id}" onclick={() => onupdate(regions.filter(r => r.id !== region.id))}>Remove</button>
     </div>
   {/each}

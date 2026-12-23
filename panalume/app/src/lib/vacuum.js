@@ -1,5 +1,6 @@
-import { send, haImage } from './ha.svelte.js';
+import { send, haImage, renderTemplate } from './ha.svelte.js';
 import { ent, t } from './tpl.js';
+import { TARGETS, parseTargets } from './vacuumTargets.js';
 
 let areas;
 export async function mappedRooms(entity_id) {
@@ -20,4 +21,9 @@ export function mapSource(props, tick = 0) {
   if (map.entity_id.startsWith('image.')) return pic;
   const url = pic || `ha/api/camera_proxy/${map.entity_id}`;
   return `${url}${url.includes('?') ? '&' : '?'}t=${tick}`;
+}
+
+export function robotTargets(entity) {
+  if (!entity || entity.attributes.pmap0_id == null) return [];
+  return parseTargets(renderTemplate(TARGETS, { robot: entity.entity_id }));
 }
