@@ -1,12 +1,9 @@
 <script>
   import { badgePoint } from '../lib/roomGeometry.js';
-  let { src, regions, rooms, chosen, pick, locked, ready = $bindable(false) } = $props();
+  let { src, regions, rooms, activeGroups, chosen, pick, locked, ready = $bindable(false) } = $props();
   let width = $state(0), height = $state(0);
-  function toggle(ev, id) {
-    if (ev.type === 'keydown' && !['Enter', ' '].includes(ev.key)) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    if (!locked && !ev.repeat) pick(id);
+  function outline(points) {
+    return 'polygon(' + points.map(([x, y]) => x * 100 + '% ' + y * 100 + '%').join(', ') + ')';
   }
   $effect(() => () => { ready = false; });
 </script>
@@ -16,19 +13,16 @@
   <img {src} alt="Vacuum map" draggable="false" bind:clientWidth={width} bind:clientHeight={height}
     onload={() => ready = true} onerror={() => ready = false} />
   {#if ready && width && height}
-    <div class="overlay" style:width="{width}px" style:height="{height}px">
-      <svg viewBox="0 0 1 1" preserveAspectRatio="none" role="group" aria-label="Rooms on map">
-        {#each regions as region}
-          {@const n = chosen.indexOf(region.id)}
-          {@const name = rooms.find(r => r.id === region.id).name}
-          <polygon points={region.points.join(' ')} role="button" tabindex={locked ? -1 : 0}
-            aria-label={name + (n < 0 ? '' : ', number ' + (n + 1))}
-            aria-pressed={n >= 0} aria-disabled={locked} vector-effect="non-scaling-stroke"
-            onclick={ev => toggle(ev, region.id)} onkeydown={ev => toggle(ev, region.id)}>
-            <title>{name}</title>
-          </polygon>
-        {/each}
-      </svg>
+    <div class="overlay" role="group" aria-label="Rooms on map" style:width="{width}px" style:height="{height}px">
+      {#each regions as region}
+        {@const n = chosen.indexOf(region.id)}
+        {@const name = rooms.find(r => r.id === region.id).name}
+        {@const group = activeGroups.get(region.id)}
+        {@const label = group ? group.name + ' · ' + name : name}
+        <button type="button" style:clip-path={outline(region.points)} disabled={locked}
+          aria-label={label + (n < 0 ? '' : ', number ' + (n + 1))}
+          aria-pressed={n >= 0} title={label} onclick={() => pick(region.id)}></button>
+      {/each}
       {#each regions as region}
         {@const n = chosen.indexOf(region.id)}
         {#if n >= 0}
@@ -44,10 +38,13 @@
   .stage { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; }
   img { max-width: 100%; max-height: 100%; min-width: 0; }
   .overlay { position: absolute; }
-  svg { display: block; width: 100%; height: 100%; overflow: visible; }
-  polygon { cursor: pointer; touch-action: manipulation; fill: #4fb4ff24; stroke: #409ad8; stroke-width: 1.5; }
-  polygon[aria-pressed=true] { fill: #00be8980; stroke: #00e9aa; stroke-width: 2.5; }
-  polygon[aria-disabled=true] { cursor: default; opacity: .5; }
-  polygon:focus-visible { stroke: #ffba37; stroke-width: 4; outline: none; }
+  button {
+    position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0;
+    appearance: none; outline: none; background: transparent; touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent; user-select: none;
+  }
+  button[aria-pressed=true] { background: rgb(0 190 137 / 32%); }
+  button:disabled { cursor: default; }
+  button:focus-visible { background: rgb(255 186 55 / 45%); }
   b { position: absolute; transform: translate(-50%, -50%); pointer-events: none; border-radius: 50%; min-width: 22px; line-height: 22px; font-size: 14px; text-align: center; background: #063e3b; color: white; box-shadow: 0 0 0 1px white; }
 </style>

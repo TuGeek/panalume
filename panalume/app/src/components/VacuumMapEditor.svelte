@@ -39,7 +39,10 @@
     cursor = cursor.map((n, i) => clamp(n + delta[i] * (ev.shiftKey ? .1 : .01)));
   }
   function save() {
-    onupdate([...regions.filter(r => r.id !== id), { id, points: shape }]);
+    const replacement = { id, points: shape };
+    onupdate(regions.some(r => r.id === id)
+      ? regions.map(r => r.id === id ? { ...r, ...replacement } : r)
+      : [...regions, replacement]);
     points = [];
   }
 </script>
@@ -79,9 +82,17 @@
       <button type="button" disabled={!loaded || !id || !validPolygon(shape)} onclick={save}>{regions.some(r => r.id === id) ? 'Replace' : 'Save'} region</button>
     </div>
   {/if}
-  {#each regions as region}
+  {#if regions.length}
+    <p>Optional: give rooms the same group name to select them together in Areas mode.</p>
+  {/if}
+  {#each regions as region (region.id)}
     <div class="row">
       <span>{rooms.find(r => r.id === region.id)?.name || region.id}</span>
+      <input type="text" placeholder="Group name" aria-label="Group for {region.id}" value={region.group || ''}
+        onchange={ev => {
+          const group = ev.currentTarget.value.trim();
+          onupdate(regions.map(r => r.id === region.id ? { ...r, group } : r));
+        }} />
       <button type="button" aria-label="Remove {region.id}" onclick={() => onupdate(regions.filter(r => r.id !== region.id))}>Remove</button>
     </div>
   {/each}
@@ -90,6 +101,7 @@
 <style>
   .row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .row > * { min-height: 40px; max-width: 100%; }
+  .row input { width: 40%; }
   .row span { flex: 1; overflow-wrap: anywhere; min-height: auto; }
   .row button { padding: 6px 12px; color: inherit; background: rgba(128,128,128,.18); border: 0; border-radius: 8px; }
   .row button:disabled { opacity: .5; cursor: default; }

@@ -10,7 +10,8 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
   const page = await browser.newPage({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true });
   page.setDefaultTimeout(15000);
-  page.on('pageerror', console.error);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
     window.calls = [];
     window.WebSocket = class {
@@ -52,9 +53,39 @@ try {
   const gallery = el('.rooms button').first();
   const studio = el('.rooms button').nth(1);
   assert.ok(await el('.rooms').evaluate(node => node.scrollWidth <= node.clientWidth && node.lastElementChild.offsetTop > node.firstElementChild.offsetTop));
+  await el('.stage img').scrollIntoViewIfNeeded();
+  const start = await el('.stage img').boundingBox();
+  const background = () => el('.overlay button').first().evaluate(node => getComputedStyle(node).backgroundColor);
+  assert.equal(await background(), 'rgba(0, 0, 0, 0)');
+  const original = await el('.stage').screenshot({ animations: 'disabled' });
+  for (let i = 0; i < 10; i++) {
+    for (const x of [.25, .65, .25, .65]) {
+      await page.touchscreen.tap(start.x + start.width * x, start.y + start.height * .35);
+      assert.deepEqual(await el('.stage img').boundingBox(), start);
+    }
+    assert.equal(await el('.overlay b').count(), 0);
+  }
+  const after = await el('.stage').screenshot({ animations: 'disabled' });
+  // Chromium can anti-alias a few edge pixels differently after a repaint.
+  const changedPixels = await page.evaluate(async images => {
+    const [a,b] = await Promise.all(images.map(async data => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + data;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      return ctx.getImageData(0, 0, img.width, img.height).data;
+    }));
+    return a.filter((v, i) => Math.abs(v - b[i]) > 15).length;
+  }, [original, after].map(buffer => buffer.toString('base64')));
+  assert.equal(changedPixels, 0);
   await tap('.stage img', .25, .5);
   assert.equal(await gallery.getAttribute('aria-pressed'), 'true');
   await studio.tap();
+  assert.notEqual(await background(), 'rgba(0, 0, 0, 0)');
   assert.deepEqual(await el('.overlay b').allTextContents(), ['1','2']);
   await page.setViewportSize({ width: 800, height: 390 });
   await page.waitForFunction(() => document.querySelector('.stage img')?.width === document.querySelector('.overlay')?.offsetWidth);
@@ -62,7 +93,7 @@ try {
   assert.ok(Math.abs(image.width / image.height - 600 / 360) < .02);
   await tap('.stage img', .25, .5);
   assert.equal(await gallery.getAttribute('aria-pressed'), 'false');
-  await el('.overlay polygon').first().press('Space');
+  await el('.overlay button').first().press('Space');
   assert.deepEqual(await el('.overlay b').allTextContents(), ['2','1']);
   assert.deepEqual(await page.evaluate(() => window.calls), []);
   await el('.main').tap();
@@ -70,6 +101,28 @@ try {
     domain: 'vacuum', service: 'clean_area', service_data: { cleaning_area_id: ['studio', 'gallery'] },
     target: { entity_id: 'vacuum.demo' },
   }]);
+  for (const id of ['gallery', 'studio']) {
+    const field = el('[aria-label="Group for ' + id + '"]');
+    await field.fill('Day');
+    await field.blur();
+  }
+  const mode = el('[aria-label="Select by"]');
+  await studio.click();
+  await mode.selectOption({ label: 'Areas' });
+  const day = el('.rooms button').filter({ hasText: 'Day' });
+  assert.equal(await day.getAttribute('aria-pressed'), 'mixed');
+  await tap('.stage img', .25, .5);
+  assert.deepEqual(await el('.overlay b').allTextContents(), ['2','1']);
+  await day.click();
+  assert.equal(await el('.overlay b').count(), 0);
+  await tap('.stage img', .7, .3);
+  assert.equal(await day.getAttribute('aria-pressed'), 'true');
+  await mode.selectOption({ label: 'Rooms' });
+  assert.equal(await gallery.getAttribute('aria-pressed'), 'true');
+  assert.equal(await studio.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.evaluate(() => window.calls.length), 1);
+  await el('.main').tap();
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1).service_data), { cleaning_area_id: ['gallery','studio'] });
   await page.evaluate(() => window.update({ hide_room_chips: true, map_url: '', map_image: 'image.demo' }));
   await el('.rooms').waitFor({ state: 'hidden' });
   await tap('.stage img', .7, .3);
@@ -92,14 +145,15 @@ try {
   await el('img.map').waitFor();
   await gallery.click();
   await el('.main').click();
-  assert.deepEqual(await page.evaluate(() => window.calls[1].service_data), { cleaning_area_id: ['gallery'] });
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1).service_data), { cleaning_area_id: ['gallery'] });
   await page.evaluate(() => window.update({ entity: 'vacuum.legacy', interactive_map: true }));
   await page.getByRole('button', { name: 'Gallery', exact: true }).click();
   await el('.main').click();
-  assert.deepEqual(await page.evaluate(() => window.calls[2]), {
+  assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), {
     domain: 'dreame_vacuum', service: 'vacuum_clean_segment', service_data: { segments: [17] },
     target: { entity_id: 'vacuum.legacy' },
   });
+  assert.deepEqual(errors, []);
   console.log('Vacuum browser checks passed');
 } finally {
   await browser?.close();

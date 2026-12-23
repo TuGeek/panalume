@@ -14,6 +14,17 @@ On the **Robot vacuum** card, tap rooms in the order you want to send them to Ho
 
 The demo is a fictional gallery, studio and lobby. Try a rectangle over the gallery and a six-corner polygon over the studio. Use your own mapped area IDs. Selecting demo rooms still targets the configured vacuum if you press **Clean**.
 
+## Rooms and Areas
+
+The editor shows all outlines. The dashboard keeps unselected regions transparent. Selected rooms have a tint and an order number. Keyboard focus has its own visible highlight.
+
+To select several rooms together, enter the same **Group name** beside two or more saved regions, for example "Day" for the gallery and studio. The **Rooms / Areas** selector then appears at the top of the card. Leave the names blank to keep individual selection only.
+
+- **Rooms** toggles one room at a time.
+- **Areas** toggles all rooms with the same group name when you tap a member or the group's button. Rooms without a group still work individually. The button shows how many members are selected.
+
+Switching modes preserves the current order. Tapping a partially selected group adds the remaining rooms in the order their regions were saved. Tapping a fully selected group removes its members. Only **Clean** sends the selected Home Assistant area IDs. Groups exist on this card only. They do not create Home Assistant areas or send coordinates to the vacuum.
+
 ## Keyboard and layout
 
 Tab to the editor image. Move the cursor with the arrow keys in 1% steps, or hold Shift for 10% steps. Press Space or Enter to place each point. On the dashboard, Tab to a room and press Space or Enter to toggle it. Selection is disabled while cleaning or returning.

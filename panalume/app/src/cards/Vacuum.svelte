@@ -119,7 +119,12 @@
   // Picked rooms, in the order they were tapped (that's the cleaning order).
   let picked = $state([]);
   const chosen = $derived(picked.filter((id) => rooms.some((r) => r.id === id)));
-  const pick = (id) => (picked = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]);
+  function pick(id) {
+    const ids = activeGroups.get(id)?.ids || [id];
+    picked = ids.every(x => chosen.includes(x))
+      ? chosen.filter(x => !ids.includes(x))
+      : [...chosen, ...ids.filter(x => !chosen.includes(x))];
+  }
   $effect(() => { if (cleaning) picked = []; });
   $effect(() => { entityId; picked = []; });
   function cleanRooms() {
@@ -173,6 +178,24 @@
   // The map takes the big button's place when there's room and the buttons underneath can start it.
   const showMap = $derived(!!mapUrl && show('controls') && !dead && h >= 280 && w >= 240);
   const hideChips = $derived(showMap && mapReady && regions.length && props.hide_room_chips);
+  // Group names only affect selection. The service always receives ordered HA room IDs.
+  let groupMode = $state(false);
+  const groups = $derived.by(() => {
+    const byName = new Map();
+    for (const { id, group } of regions) {
+      if (typeof group !== 'string' || !group.trim()) continue;
+      if (!byName.has(group)) byName.set(group, { name: group, ids: [] });
+      const ids = byName.get(group).ids;
+      if (!ids.includes(id)) ids.push(id);
+    }
+    const byRoom = new Map();
+    for (const group of byName.values()) {
+      if (group.ids.length > 1) for (const id of group.ids) byRoom.set(id, group);
+    }
+    return byRoom;
+  });
+  const activeGroups = $derived(showMap && mapReady && groupMode ? groups : new Map());
+  const chips = $derived(rooms.filter(r => !activeGroups.has(r.id) || activeGroups.get(r.id).ids[0] === r.id));
   const roomsRow = $derived(rooms.length ? 38 : 0);
   // The suction picker wraps onto its own row on narrower cards: leave room for it.
   const pickers = $derived((fans.length ? 1 : 0) + (maps.length ? 1 : 0) + (modes.length ? 1 : 0));
@@ -203,11 +226,17 @@
   {:else}
     <div class="head">
       <span class="name">{t(props.name) || name(e)}</span>
+      {#if showMap && mapReady && groups.size}
+        <select class="selection" data-stop aria-label="Select by" bind:value={groupMode}>
+          <option value={false}>Rooms</option>
+          <option value={true}>Areas</option>
+        </select>
+      {/if}
       {#if hasBatt}<span class="chip" class:low={batt <= 15}><Icon icon={battIcon} size="1em" />{formatNumber(batt, 0)}%</span>{/if}
     </div>
     <div class="mid" class:withmap={showMap} class:none={noOrb && !showMap}>
       {#if showMap && regions.length}
-        <VacuumMap src={mapUrl} {regions} {rooms} {chosen} {pick} {locked} bind:ready={mapReady} />
+        <VacuumMap src={mapUrl} {regions} {rooms} {activeGroups} {chosen} {pick} {locked} bind:ready={mapReady} />
       {:else if showMap}<img class="map" src={mapUrl} alt="Map" />
       {:else if !noOrb}<button class="orb" class:dead style="width:{ringSize}px;height:{ringSize}px" onclick={main} data-stop disabled={dead} aria-label={mainLabel}>{@render orb(ringSize)}</button>{/if}
     </div>
@@ -217,15 +246,21 @@
       {:else if stats.length}<div class="sub">{stats.map((x) => stateText(x)).join(' · ')}</div>{/if}
     </div>
     {#if rooms.length && !hideChips}
-      <div class="rooms" class:large={props.big_rooms} data-stop role="group" aria-label="Rooms">
-        {#each rooms as r (r.id)}
+      <div class="rooms" class:stable={showMap && regions.length} class:large={props.big_rooms} data-stop role="group" aria-label="Rooms">
+        {#each chips as r (r.id)}
+          {@const group = activeGroups.get(r.id)}
+          {@const selected = group ? group.ids.filter(id => chosen.includes(id)).length : 0}
+          {@const pressed = group ? selected === group.ids.length ? true : selected ? 'mixed' : false : chosen.includes(r.id)}
           {@const n = chosen.indexOf(r.id)}
-          <button class:on={n >= 0} onclick={() => pick(r.id)} aria-pressed={n >= 0} disabled={locked}>{#if n >= 0 && chosen.length > 1}<b>{n + 1}</b>{/if}{r.name}</button>
+          <button class:on={!!pressed} onclick={() => pick(r.id)} aria-pressed={pressed} disabled={locked}>
+            {#if group}{group.name} ({selected}/{group.ids.length})
+            {:else}{#if n >= 0 && chosen.length > 1}<b>{n + 1}</b>{/if}{r.name}{/if}
+          </button>
         {/each}
       </div>
     {/if}
     {#if !dead && (show('controls') || canLocate || fans.length || maps.length || modes.length)}
-      <div class="btns" data-stop>
+      <div class="btns" class:stable={showMap && regions.length} data-stop>
         {#if show('controls')}
           <button class="main" class:go={!cleaning} onclick={main}><Icon icon={mainIcon} size="1.1em" /> <span class="ml">{mainLabel}</span></button>
         {/if}
@@ -263,6 +298,7 @@
 <style>
   .vc { position: relative; height: 100%; display: flex; flex-direction: column; gap: 6px; isolation: isolate; }
   .glow { position: absolute; inset: calc(var(--pad) * -1); z-index: -1; background: radial-gradient(90% 70% at 50% 42%, color-mix(in srgb, var(--c) 17%, transparent), transparent 70%); transition: background .5s; pointer-events: none; }
+  .selection { width: auto; min-height: 36px; border-radius: 10px; }
   .head { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .name { font-weight: 600; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chip { display: inline-flex; align-items: center; gap: 3px; font-size: .78em; color: var(--muted); }
@@ -287,6 +323,10 @@
   .rooms.large { gap: 8px; }
   .rooms.large button { min-height: 44px; padding: 10px 18px; font-size: .95em; }
   .rooms button { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border-radius: 99px; border: 0; background: rgba(255,255,255,.06); color: var(--muted); font: inherit; font-size: .8em; max-width: 100%; overflow-wrap: anywhere; min-height: 32px; }
+  /* Keep order badges from rewrapping chips and moving the map under a finger. */
+  .rooms.stable button { position: relative; padding-inline: 1.5em; }
+  .rooms.stable b { position: absolute; left: .2em; }
+  .btns.stable .main { width: min(12em, 100%); justify-content: center; }
   .rooms button.on { background: color-mix(in srgb, var(--c) 26%, transparent); color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 60%, transparent); }
   .rooms b { display: inline-grid; place-items: center; min-width: 1.4em; height: 1.4em; border-radius: 50%; background: var(--c); color: #0b0f17; font-size: .85em; }
   .ml { max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
