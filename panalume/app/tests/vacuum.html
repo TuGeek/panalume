@@ -1,0 +1,13 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<div id="fixture"></div>
+<script type="module">
+  import { mount } from 'svelte';
+  import Fixture from './VacuumFixture.svelte';
+  import { states, conn } from '../src/lib/ha.svelte.js';
+  states.set('vacuum.demo', { entity_id: 'vacuum.demo', state: 'idle', attributes: { supported_features: 24576 } });
+  states.set('image.demo', { entity_id: 'image.demo', state: 'ok', attributes: { entity_picture: '/local/demo.svg' } });
+  states.set('vacuum.legacy', { entity_id: 'vacuum.legacy', state: 'idle',
+    attributes: { rooms: [{ id: 17, name: 'Gallery' }] } });
+  conn.connected = true;
+  mount(Fixture, { target: document.querySelector('#fixture') });
+</script>

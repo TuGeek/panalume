@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360" viewBox="0 0 600 360">
+  <title>Demo map of three fictional exhibition spaces</title>
+  <g stroke="#456079" stroke-width="5" stroke-linejoin="round">
+    <path fill="#d2edff" d="M12 12H288V348H12Z"/>
+    <path fill="#d7f4df" d="M312 12H588V166H462V220H312Z"/>
+    <path fill="#ffe2c8" d="M312 244H486V190H588V348H312Z"/>
+  </g>
+  <g fill="#20354b" font-family="sans-serif" font-weight="600" font-size="24" text-anchor="middle">
+    <text x="150" y="78">Gallery</text>
+    <text x="450" y="57">Studio</text>
+    <text x="450" y="330">Lobby</text>
+  </g>
+</svg>
