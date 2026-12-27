@@ -27,7 +27,7 @@ async function load() {
   try {
     const [e, d, a] = await Promise.all([send({ type: 'config/entity_registry/list_for_display' }), send({ type: 'config/device_registry/list' }), send({ type: 'config/area_registry/list' })]);
     ents.clear();
-    for (const x of e?.entities || []) ents.set(x.ei, { en: x.en, di: x.di, np: x.np });
+    for (const x of e?.entities || []) ents.set(x.ei, { en: x.en, di: x.di, np: x.np, platform: x.pl });
     devs.clear();
     const devArea = new Map();
     for (const x of d || []) {
@@ -52,6 +52,7 @@ async function load() {
 export const areaRegistry = () => areas;
 /** Every entity id in Home Assistant's registry (reactive; empty until it's read). */
 export const registryIds = () => [...ents.keys()];
+export const entityPlatform = id => ents.get(id)?.platform;
 /** The other entities on the same device as `id`, from Home Assistant's registry ([] until it's read). */
 export function deviceSiblings(id) {
   const d = ents.get(id)?.di;

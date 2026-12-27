@@ -1,35 +1,7 @@
 <script module>
   import { tr } from '../lib/messages.js';
-  import { states, send } from '../lib/ha.svelte.js';
-  // Home Assistant's areas (for room names), fetched once for every vacuum card.
-  let areas = null;
-  function areaList() {
-    areas ??= send({ type: 'config/area_registry/list' }).catch((err) => { areas = null; throw err; });
-    return areas;
-  }
-  // Finds the vacuum, and the battery / area / time / error sensors and map
-  // some integrations (Roborock, Ecovacs, Dreame, Valetudo…) add next to it.
-  function autofill() {
-    const ids = [...states.keys()].filter((id) => id.startsWith('vacuum.')).sort();
-    const v = ids.find((id) => states.get(id)?.state !== 'unavailable') || ids[0];
-    if (!v) return {};
-    const p = v.slice(7);
-    const first = (...n) => n.map((x) => `sensor.${p}_${x}`).find((id) => states.has(id)) || '';
-    const sel = ['selected_map', 'map', 'current_map'].map((x) => `select.${p}_${x}`).find((id) => states.has(id)) || '';
-    const mode = [`select.${p}_cleaning_mode`].find((id) => states.has(id)) || '';
-    // Dreame / Xiaomi: camera.<vacuum>_map; Roborock: image.<vacuum>_<map name>.
-    const pic = [`camera.${p}_map`, `image.${p}_map`].find((id) => states.has(id)) || [...states.keys()].find((id) => id.startsWith(`image.${p}_`)) || '';
-    return {
-      entity: v,
-      battery: first('battery', 'battery_level'),
-      area: first('cleaned_area', 'cleaning_area', 'last_clean_area', 'total_cleaned_area'),
-      time: first('cleaning_time', 'cleaning_duration', 'last_clean_duration'),
-      error: first('error', 'vacuum_error'),
-      map: sel,
-      map_image: pic,
-      clean_mode: mode,
-    };
-  }
+  import { autofill } from '../lib/vacuum.js';
+  import { manualRooms, scriptRequest } from '../lib/vacuumScript.js';
   export const meta = {
     type: 'vacuum', get name() { return tr("Robot vacuum"); }, icon: 'mdi:robot-vacuum', category: 'Controls',
     size: { w: 300, h: 250 }, tap: 'none', hold: 'more-info',
@@ -40,7 +12,7 @@
       { key: 'controls', get label() { return tr("Start / pause / dock"); }, section: 'controls' }, { key: 'fan', get label() { return tr("Suction power"); }, section: 'fan' }, { key: 'cleanmode', get label() { return tr("Cleaning mode"); }, section: 'cleanmode' }, { key: 'map', get label() { return tr("Map"); }, section: 'map' }, { key: 'rooms', get label() { return tr("Rooms"); } }, { key: 'locate', get label() { return tr("Locate (beep)"); }, section: 'locate' },
     ],
     fields: [
-      { key: 'entity', get label() { return tr("Vacuum"); }, type: 'entity', domain: 'vacuum', get hint() { return tr("Rooms to clean appear on the card when the vacuum's rooms are matched to Home Assistant areas (in the vacuum's settings in Home Assistant), or come from the Dreame integration."); } },
+      { key: 'entity', get label() { return tr("Vacuum"); }, type: 'entity', domain: 'vacuum', detectVacuum: true, get hint() { return tr("Rooms to clean appear on the card when the vacuum's rooms are matched to Home Assistant areas (in the vacuum's settings in Home Assistant), or come from the Dreame integration.") + " " + tr("For REST980 rooms and zones, choose the physical vacuum and enable map selection."); } },
       { key: 'name', get label() { return tr("Name"); }, type: 'text' },
       { key: 'big_rooms', get label() { return tr("Large room buttons (easier to tap)"); }, type: 'bool' },
       { key: 'battery', get label() { return tr("Battery (optional, uses the vacuum's own if it has one)"); }, type: 'entity', domain: 'sensor', section: 'battery' },
@@ -50,6 +22,11 @@
       { key: 'clean_mode', get label() { return tr("Cleaning mode picker (optional, e.g. a Dreame's vacuum / mop / both)"); }, type: 'entity', domain: 'select', section: 'cleanmode' },
       { key: 'map', get label() { return tr("Map picker (optional, e.g. a Roborock's selected map)"); }, type: 'entity', domain: 'select', section: 'map' },
       { key: 'map_image', get label() { return tr("Map image (optional, e.g. the vacuum's map camera)"); }, type: 'entity', domain: ['camera', 'image'], section: 'map' },
+      { key: 'map_url', get label() { return tr("Custom map URL (overrides map image)"); }, type: 'text', section: 'map' },
+      { key: 'room_action', get label() { return tr("Room cleaning script (optional)"); }, type: 'vacuum-script' },
+      { key: 'interactive_map', get label() { return tr("Select rooms on the map"); }, type: 'bool' },
+      { key: 'map_regions', get label() { return tr("Room regions"); }, type: 'vacuum-map' },
+      { key: 'hide_room_chips', get label() { return tr("Hide room buttons on interactive maps"); }, type: 'bool' },
     ],
   };
 </script>
@@ -64,8 +41,12 @@
   import { t, ent } from '../lib/tpl.js';
   import { stateWord, attrWord } from '../lib/i18n.svelte.js';
   import { name, stateText, formatNumber } from '../lib/entity.js';
-  import { callService, conn, haImage } from '../lib/ha.svelte.js';
-  let { props, w = 300, h = 250 } = $props();
+  import { callService, conn, send, toast } from '../lib/ha.svelte.js';
+  import { cleanTargets } from '../lib/vacuumTargets.js';
+  import { mappedRooms, mapSource, robotTargets } from '../lib/vacuum.js';
+  import { validPolygon } from '../lib/roomGeometry.js';
+  import VacuumMap from '../components/VacuumMap.svelte';
+  let { props, editing = false, w = 300, h = 250 } = $props();
   const show = (k) => !props.hide?.[k];
 
   const e = $derived(ent(props.entity));
@@ -95,21 +76,17 @@
   const call = (svc, data = {}) => e && callService('vacuum', svc, data, { entity_id: e.entity_id });
   const startSvc = $derived(!feat || (feat & START) === START ? 'start' : 'turn_on');
 
-  // Rooms. Home Assistant's own "clean area" first: the vacuum's rooms matched
-  // to HA areas in its settings. Otherwise the room list the Dreame
-  // integration puts on the vacuum (for the selected map).
+  // An explicit room script replaces only targeted cleaning. Otherwise use
+  // HA area mappings, REST980 selectors or the integration's Dreame segments.
   let areaRooms = $state(null);
   const entityId = $derived(e?.entity_id);
-  const byArea = $derived(show('rooms') && can(CLEAN_AREA, true));
+  const script = $derived(props.room_action?.script);
+  const byArea = $derived(!script && show('rooms') && can(CLEAN_AREA, true));
   $effect(() => {
-    if (!entityId || !byArea || !conn.connected) { areaRooms = null; return; }
+    areaRooms = null;
+    if (!entityId || !byArea || !conn.connected) return;
     let live = true;
-    Promise.all([send({ type: 'config/entity_registry/get', entity_id: entityId }), areaList()]).then(([r, list]) => {
-      if (!live) return;
-      const map = r?.options?.vacuum?.area_mapping || {};
-      const names = new Map(list.map((a) => [a.area_id, a.name]));
-      areaRooms = Object.keys(map).filter((id) => map[id]?.length).map((id) => ({ id, name: names.get(id) || cap(id) }));
-    }, () => live && (areaRooms = []));
+    mappedRooms(entityId).then(list => { if (live) areaRooms = list; }, () => { if (live) areaRooms = []; });
     return () => (live = false);
   });
   const dreameRooms = $derived.by(() => {
@@ -119,27 +96,54 @@
     return Array.isArray(list) ? list.filter((x) => x?.id != null).map((x) => ({ id: x.id, name: x.name || tr("Room {value1}", { value1: x.id }) })) : [];
   });
   const viaArea = $derived(!!areaRooms?.length);
-  const rooms = $derived(!show('rooms') || dead ? [] : viaArea ? areaRooms : dreameRooms);
+  const targets = $derived(!script && props.interactive_map && !byArea && show('rooms') ? robotTargets(e) : []);
+  const rooms = $derived.by(() => {
+    if (!show('rooms') || dead) return [];
+    if (script) return manualRooms(props.room_action);
+    if (viaArea) return areaRooms;
+    return targets.length ? targets : dreameRooms;
+  });
+  let preparing = $state(false);
+  let mode = $state('rooms');
+  const hasZones = $derived(rooms.some(r => r.zone));
+  const hasRooms = $derived(rooms.some(r => !r.zone));
+  const split = $derived(hasZones && hasRooms);
+  const visibleRooms = $derived(split ? rooms.filter(r => !!r.zone === (mode === 'zones')) : rooms);
   // Picked rooms, in the order they were tapped (that's the cleaning order).
   let picked = $state([]);
   const chosen = $derived(picked.filter((id) => rooms.some((r) => r.id === id)));
-  const pick = (id) => (picked = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]);
+  function pick(id) {
+    const ids = activeGroups.get(id)?.ids || [id];
+    picked = ids.every(x => chosen.includes(x))
+      ? chosen.filter(x => !ids.includes(x))
+      : [...chosen, ...ids.filter(x => !chosen.includes(x))];
+  }
   $effect(() => { if (cleaning) picked = []; });
-  function cleanRooms() {
+  $effect(() => { entityId; script; picked = []; mode = 'rooms'; });
+  async function cleanRooms() {
+    if (script || targets.length) {
+      const robot = entityId;
+      preparing = true;
+      try {
+        if (script) await send(scriptRequest(props.room_action, chosen));
+        else await cleanTargets(robot, [...chosen], () =>
+          entityId === robot && conn.connected && !dead && !cleaning && st !== 'returning' ? targets : [], send);
+        picked = [];
+      } catch (error) {
+        toast(error.message || tr("Could not start the selected rooms and zones."));
+      } finally {
+        preparing = false;
+      }
+      return;
+    }
     if (viaArea) call('clean_area', { cleaning_area_id: chosen });
     else callService('dreame_vacuum', 'vacuum_clean_segment', { segments: chosen }, { entity_id: e.entity_id });
     picked = [];
   }
   const roomsNext = $derived(chosen.length > 0 && !cleaning);
-  // Fade the edge of the room row when more rooms are scrolled out of sight.
-  let roomsEl = $state();
-  let roomsMore = $state(false);
-  const roomsFade = () => roomsEl && (roomsMore = roomsEl.scrollLeft + roomsEl.clientWidth < roomsEl.scrollWidth - 2);
-  $effect(() => { rooms.length; w; roomsFade(); });
-
-  const mainLabel = $derived(roomsNext ? (chosen.length === 1 ? tr("Clean {value1}", { value1: rooms.find((r) => r.id === chosen[0])?.name }) : tr("Clean {value1} rooms", { value1: chosen.length })) : cleaning ? (can(PAUSE) ? tr("Pause") : tr("Stop")) : st === 'paused' ? tr("Resume") : tr("Start"));
+  const mainLabel = $derived(preparing ? tr(tr("Preparing…")) : roomsNext ? (chosen.length === 1 ? tr("Clean {value1}", { value1: rooms.find((r) => r.id === chosen[0])?.name }) : hasZones ? tr("Clean {value1} places", { value1: chosen.length }) : tr("Clean {value1} rooms", { value1: chosen.length })) : cleaning ? (can(PAUSE) ? tr("Pause") : tr("Stop")) : st === 'paused' ? tr("Resume") : tr("Start"));
   const mainIcon = $derived(cleaning ? (can(PAUSE) ? 'mdi:pause' : 'mdi:stop') : 'mdi:play');
-  const main = () => { if (!dead) roomsNext ? cleanRooms() : call(cleaning ? (can(PAUSE) ? 'pause' : 'stop') : startSvc); };
+  const main = () => { if (!dead && !preparing) roomsNext ? cleanRooms() : call(cleaning ? (can(PAUSE) ? 'pause' : 'stop') : startSvc); };
   const goHome = $derived(show('controls') && can(HOME) && !dead && !['docked', 'returning'].includes(st));
   const canLocate = $derived(show('locate') && can(LOCATE, true) && !dead);
   const fans = $derived(show('fan') && can(FAN, true) && !dead ? e?.attributes.fan_speed_list || [] : []);
@@ -156,21 +160,19 @@
   // the robot moves); the timer only depends on the entity and whether it's moving,
   // so frequent map updates don't keep restarting it.
   const mapId = $derived(show('map') && props.map_image ? props.map_image : '');
-  const mapPic = $derived(mapId ? ent(mapId) : null);
   const moving = $derived(cleaning || st === 'returning');
   let tick = $state(0);
   $effect(() => {
-    if (!mapId) return;
+    if (!mapId || props.map_url) return;
     const iv = setInterval(() => tick++, moving ? 5000 : 60000);
     return () => clearInterval(iv);
   });
-  const mapUrl = $derived.by(() => {
-    if (!mapPic || ['unavailable', 'unknown'].includes(mapPic.state)) return '';
-    const pic = haImage(mapPic.attributes.entity_picture);
-    if (mapPic.entity_id.startsWith('image.')) return pic;
-    const url = pic || `ha/api/camera_proxy/${mapPic.entity_id}`;
-    return `${url}${url.includes('?') ? '&' : '?'}t=${tick}`;
-  });
+  const mapUrl = $derived(show('map') ? mapSource(props, tick) : '');
+  const regions = $derived(props.interactive_map && (script || viaArea || targets.length) && Array.isArray(props.map_regions)
+    ? props.map_regions.filter(r => rooms.some(room => room.id === r?.id) && validPolygon(r.points)) : []);
+  const visibleRegions = $derived(regions.filter(r => visibleRooms.some(room => room.id === r.id)));
+  let mapReady = $state(false);
+  const locked = $derived(preparing || cleaning || st === 'returning');
 
   const area = $derived(show('stats') && props.area ? ent(props.area) : null);
   const time = $derived(show('stats') && props.time ? ent(props.time) : null);
@@ -184,6 +186,32 @@
   const small = $derived(h < 150 || w < 240);
   // The map takes the big button's place when there's room and the buttons underneath can start it.
   const showMap = $derived(!!mapUrl && show('controls') && !dead && h >= 280 && w >= 240);
+  const mapHint = $derived.by(() => {
+    if (!showMap || !props.interactive_map || locked) return '';
+    if (!show('rooms')) return tr("Enable Rooms to select on the map.");
+    if (editing) return tr("Test regions in the editor or exit edit mode to select.");
+    if (!rooms.length) return tr("Waiting for rooms. Check the vacuum or room script.");
+    if (!visibleRegions.length) return tr("Draw or reassign regions for this layer in Room regions.");
+    return '';
+  });
+  const hideChips = $derived(showMap && mapReady && visibleRegions.length && props.hide_room_chips);
+  // Manual groups are only used for HA area mappings.
+  const groups = $derived.by(() => {
+    const byName = new Map();
+    for (const { id, group } of viaArea ? regions : []) {
+      if (typeof group !== 'string' || !group.trim()) continue;
+      if (!byName.has(group)) byName.set(group, { name: group, ids: [] });
+      const ids = byName.get(group).ids;
+      if (!ids.includes(id)) ids.push(id);
+    }
+    const byRoom = new Map();
+    for (const group of byName.values()) {
+      if (group.ids.length > 1) for (const id of group.ids) byRoom.set(id, group);
+    }
+    return byRoom;
+  });
+  const activeGroups = $derived(showMap && mapReady && mode === 'groups' ? groups : new Map());
+  const chips = $derived(visibleRooms.filter(r => !activeGroups.has(r.id) || activeGroups.get(r.id).ids[0] === r.id));
   const roomsRow = $derived(rooms.length ? 38 : 0);
   // The suction picker wraps onto its own row on narrower cards: leave room for it.
   const pickers = $derived((fans.length ? 1 : 0) + (maps.length ? 1 : 0) + (modes.length ? 1 : 0));
@@ -197,7 +225,7 @@
   const battIcon = $derived(batt <= 15 ? 'mdi:battery-alert-variant-outline' : batt <= 40 ? 'mdi:battery-low' : batt <= 75 ? 'mdi:battery-medium' : 'mdi:battery-high');
 </script>
 
-<div class="vc" class:small class:cleaning class:returning={st === 'returning'} class:error={st === 'error'} style="--c:{color}">
+<div class="vc" class:scrollable={!small && rooms.length > 0} class:small class:cleaning class:returning={st === 'returning'} class:error={st === 'error'} style="--c:{color}">
   <div class="glow"></div>
   {#if small}
     <button class="orb" class:dead style="width:46px;height:46px" onclick={main} data-stop disabled={dead} aria-label={mainLabel}>{@render orb(46)}</button>
@@ -214,29 +242,48 @@
   {:else}
     <div class="head">
       <span class="name">{t(props.name) || name(e)}</span>
+      {#if split || (showMap && mapReady && groups.size)}
+        <select class="selection" data-stop aria-label={tr("Select by")} bind:value={mode} disabled={preparing}>
+          <option value="rooms">{tr("Rooms")}</option>
+          {#if split}<option value="zones">{tr("Zones")}</option>
+          {:else}<option value="groups">{tr("Groups")}</option>{/if}
+        </select>
+      {/if}
       {#if hasBatt}<span class="chip" class:low={batt <= 15}><Icon icon={battIcon} size="1em" />{formatNumber(batt, 0)}%</span>{/if}
     </div>
-    <div class="mid" class:withmap={showMap} class:none={noOrb && !showMap}>
-      {#if showMap}<img class="map" src={mapUrl} alt={tr("Map")} />
+    <div class="mid" data-stop={showMap && props.interactive_map ? true : undefined} class:withmap={showMap} class:none={noOrb && !showMap}>
+      {#if showMap && regions.length}
+        <VacuumMap src={mapUrl} regions={visibleRegions} {rooms} {activeGroups} {chosen} {pick} {locked} bind:ready={mapReady} />
+      {:else if showMap}<img class="map" src={mapUrl} alt={tr("Map")} />
       {:else if !noOrb}<button class="orb" class:dead style="width:{ringSize}px;height:{ringSize}px" onclick={main} data-stop disabled={dead} aria-label={mainLabel}>{@render orb(ringSize)}</button>{/if}
     </div>
     <div class="foot">
+      {#if mapHint}<div class="sub">{mapHint}</div>{/if}
       <div class="big">{show('state') ? label : ''}</div>
       {#if problem}<div class="sub bad">{problem}</div>
       {:else if stats.length}<div class="sub">{stats.map((x) => stateText(x)).join(' · ')}</div>{/if}
     </div>
-    {#if rooms.length}
-      <div class="rooms" class:large={props.big_rooms} class:more={roomsMore && !props.big_rooms} bind:this={roomsEl} onscroll={roomsFade} data-stop role="group" aria-label={tr("Rooms")}>
-        {#each rooms as r (r.id)}
+    {#if split}
+      <div class="sub selection-order" aria-live="polite">{chosen.map(id => rooms.find(r => r.id === id).name).join(' → ')}</div>
+    {/if}
+    {#if rooms.length && !hideChips}
+      <div class="rooms" class:stable={showMap && regions.length} class:large={props.big_rooms} data-stop role="group" aria-label={tr("Rooms")}>
+        {#each chips as r (r.id)}
+          {@const group = activeGroups.get(r.id)}
+          {@const selected = group ? group.ids.filter(id => chosen.includes(id)).length : 0}
+          {@const pressed = group ? selected === group.ids.length ? true : selected ? 'mixed' : false : chosen.includes(r.id)}
           {@const n = chosen.indexOf(r.id)}
-          <button class:on={n >= 0} onclick={() => pick(r.id)} aria-pressed={n >= 0} disabled={cleaning || st === 'returning'}>{#if n >= 0 && chosen.length > 1}<b>{n + 1}</b>{/if}{r.name}</button>
+          <button class:on={!!pressed} onclick={() => pick(r.id)} aria-pressed={pressed} disabled={locked}>
+            {#if group}{group.name} ({selected}/{group.ids.length})
+            {:else}{#if n >= 0 && chosen.length > 1}<b>{n + 1}</b>{/if}{r.name}{/if}
+          </button>
         {/each}
       </div>
     {/if}
     {#if !dead && (show('controls') || canLocate || fans.length || maps.length || modes.length)}
-      <div class="btns" data-stop>
+      <div class="btns" class:stable={showMap && regions.length} data-stop>
         {#if show('controls')}
-          <button class="main" class:go={!cleaning} onclick={main}><Icon icon={mainIcon} size="1.1em" /> <span class="ml">{mainLabel}</span></button>
+          <button class="main" disabled={preparing} class:go={!cleaning} onclick={main}><Icon icon={mainIcon} size="1.1em" /> <span class="ml">{mainLabel}</span></button>
         {/if}
         {#if goHome}<button onclick={() => call('return_to_base')}><Icon icon="mdi:home-import-outline" size="1.1em" /> {tr("Dock")}</button>{/if}
         {#if canLocate}<button class="sq" onclick={() => call('locate')} title={tr("Make it beep")}><Icon icon="mdi:map-marker-radius" size="1.1em" /></button>{/if}
@@ -272,6 +319,7 @@
 <style>
   .vc { position: relative; height: 100%; display: flex; flex-direction: column; gap: 6px; isolation: isolate; }
   .glow { position: absolute; inset: calc(var(--pad) * -1); z-index: -1; background: radial-gradient(90% 70% at 50% 42%, color-mix(in srgb, var(--c) 17%, transparent), transparent 70%); transition: background .5s; pointer-events: none; }
+  .selection { width: auto; min-height: 36px; border-radius: 10px; }
   .head { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .name { font-weight: 600; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chip { display: inline-flex; align-items: center; gap: 3px; font-size: .78em; color: var(--muted); }
@@ -285,15 +333,21 @@
   .fill { fill: none; stroke: var(--c); stroke-width: 5; stroke-linecap: round; transition: stroke-dashoffset 1s, stroke .5s; }
   .bot { position: relative; display: grid; place-items: center; }
   .map { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; min-height: 0; }
-  .mid.withmap { place-items: stretch; justify-items: center; }
-  .rooms { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 1px; flex: none; justify-content: safe center; }
-  .rooms::-webkit-scrollbar { display: none; }
-  .rooms.more { -webkit-mask-image: linear-gradient(90deg, #000 80%, transparent); mask-image: linear-gradient(90deg, #000 80%, transparent); }
+  .mid.withmap { position: relative; place-items: stretch; justify-items: center; }
+  .scrollable .mid.withmap { min-height: 76px; }
+  .scrollable .glow { inset: 0; }
+  .scrollable { overflow-y: auto; scrollbar-width: thin; }
+  .rooms { display: flex; flex-wrap: wrap; gap: 6px; overflow-y: auto; max-height: 30%; padding: 2px; flex: none; justify-content: center; }
+  .scrollable .mid:not(.withmap) { flex-basis: auto; flex-shrink: 0; }
   .rooms button:disabled { opacity: .45; }
   /* Large: finger-sized buttons, wrapped onto more rows rather than scrolled. */
-  .rooms.large { flex-wrap: wrap; gap: 8px; overflow: visible; }
+  .rooms.large { gap: 8px; }
   .rooms.large button { min-height: 44px; padding: 10px 18px; font-size: .95em; }
-  .rooms button { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border-radius: 99px; border: 0; background: rgba(255,255,255,.06); color: var(--muted); font: inherit; font-size: .8em; white-space: nowrap; }
+  .rooms button { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border-radius: 99px; border: 0; background: rgba(255,255,255,.06); color: var(--muted); font: inherit; font-size: .8em; max-width: 100%; overflow-wrap: anywhere; min-height: 32px; }
+  /* Keep order badges from rewrapping chips and moving the map under a finger. */
+  .rooms.stable button { position: relative; padding-inline: 1.5em; }
+  .rooms.stable b { position: absolute; left: .2em; }
+  .btns.stable .main { width: min(12em, 100%); justify-content: center; }
   .rooms button.on { background: color-mix(in srgb, var(--c) 26%, transparent); color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 60%, transparent); }
   .rooms b { display: inline-grid; place-items: center; min-width: 1.4em; height: 1.4em; border-radius: 50%; background: var(--c); color: #0b0f17; font-size: .85em; }
   .ml { max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -306,6 +360,7 @@
   .foot { display: flex; flex-direction: column; align-items: center; gap: 2px; }
   .big { font-weight: 600; font-size: 1.1em; color: var(--c); min-height: 1.3em; }
   .sub { font-size: .8em; color: var(--muted); }
+  .selection-order { flex: none; height: 1.4em; white-space: nowrap; overflow-x: auto; text-align: center; scrollbar-width: none; }
   .sub.bad { color: #ff8a8a; }
   .btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: center; }
   .btns.side { flex-wrap: nowrap; flex: none; }
