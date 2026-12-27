@@ -4,11 +4,8 @@
 # Home Assistant itself updates from config.yaml; releases are the human record.
 #
 # Two kinds of image:
-# - Home Assistant downloads ready-made images (ghcr.io/<owner>/{arch}-panalume:<version>,
-#   built from panalume/Dockerfile) rather than building Panalume itself. They're pushed
-#   by the release pull request, so they exist before the new version reaches main and
-#   anyone's Home Assistant. (panalume/config.yaml's image: line, which points Home
-#   Assistant at them, goes in with the version bump of the first release that has them.)
+# - TuGeek builds the Home Assistant app locally. Only pushes to main
+#   publish architecture images. Pull requests just verify the builds.
 # - The standalone Docker image (ghcr.io/<owner>/panalume, docker/Dockerfile) for Home
 #   Assistant installs without the app store, published with each release.
 name: Build and release
@@ -81,14 +78,14 @@ jobs:
         id: v
         env:
           GH_TOKEN: ${{ github.token }}
-          SAME_REPO: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+          PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           V=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\} *$/\1/p' panalume/config.yaml)
           if [ -z "$V" ]; then echo "No version found"; exit 1; fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
-          # Only a version that isn't released yet, and never from a fork.
-          if [ "$SAME_REPO" = true ] && ! gh release view "v$V" >/dev/null 2>&1; then echo "push=true" >> "$GITHUB_OUTPUT"; else echo "push=false" >> "$GITHUB_OUTPUT"; fi
+          # Pull requests build without publishing images.
+          if [ "$PUBLISH" = true ] && ! gh release view "v$V" >/dev/null 2>&1; then echo "push=true" >> "$GITHUB_OUTPUT"; else echo "push=false" >> "$GITHUB_OUTPUT"; fi
       - run: docker buildx create --use
       - if: steps.v.outputs.push == 'true'
         run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
