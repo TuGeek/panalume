@@ -14,6 +14,12 @@ On the **Robot vacuum** card, tap rooms in the order you want to send them to Ho
 
 The demo is a fictional gallery, studio and lobby. Try a rectangle over the gallery and a six-corner polygon over the studio. Use your own mapped area IDs. Selecting demo rooms still targets the configured vacuum if you press **Clean**.
 
+## Testing a tap without starting a job
+
+Save at least one region, then press **Test map** in the editor. Tap the picture to check the highlight, number and room name. This preview uses a separate selection and never calls a service. Choose an entry under **Zones** to test a saved zone inside a room. **Back to drawing** returns to the editor.
+
+Exit dashboard edit mode before selecting on the card itself. While editing, dragging the card moves it. If the editor shows zero active regions, check the selected layer and look for **Reassign region** next to old IDs. Use it after switching to a new script or vacuum. The map picture alone does not define tap targets.
+
 ## Finding the vacuum sensors
 
 Choose the physical vacuum in **Vacuum**. New cards prefer an available vacuum with related device entities or REST980 map data. Choosing a vacuum again or pressing **Auto-detect entities** refreshes the battery, area, time, error, map, map image and mode fields. Detection uses the device registry, integration, entity suffixes and sensor classes. A renamed battery sensor can still match by its device and battery class. Ambiguous or unrecognized sensors may need manual selection.

@@ -56,6 +56,8 @@ try {
     await page.touchscreen.tap(box.x + x * box.width, box.y + y * box.height);
   }
   await el('.canvas:enabled').waitFor();
+  await tap('img.map', .5, .5);
+  assert.deepEqual(await page.evaluate(() => window.calls), []);
   await tap('.canvas', .02, .04);
   await tap('.canvas', .48, .96);
   await page.getByText('Save region').tap();
@@ -71,7 +73,19 @@ try {
   await page.getByText('Save region').click();
   assert.equal(await page.evaluate(() => window.regions().length), 3);
   await el('[aria-label="Remove lobby"]').click();
+  await page.getByText('Test map', { exact: true }).click();
+  await el('.preview .surface').waitFor();
+  await tap('.preview img', .25, .35);
+  assert.deepEqual(await el('.preview b').allTextContents(), ['1']);
+  assert.equal(await el('.vc .overlay b').count(), 0);
+  await page.getByText('Back to drawing').click();
   const gallery = el('.rooms button').first();
+  await el('.card').evaluate(node => node.parentElement.style.zoom = '0.78');
+  await tap('.stage img', .25, .35);
+  assert.equal(await gallery.getAttribute('aria-pressed'), 'true');
+  await tap('.stage img', .25, .35);
+  assert.equal(await gallery.getAttribute('aria-pressed'), 'false');
+  await el('.card').evaluate(node => node.parentElement.style.zoom = '1');
   const studio = el('.rooms button').nth(1);
   assert.ok(await el('.rooms').evaluate(node => node.scrollWidth <= node.clientWidth && node.lastElementChild.offsetTop > node.firstElementChild.offsetTop));
   await el('.stage img').scrollIntoViewIfNeeded();
@@ -209,8 +223,7 @@ try {
     const input = el(selector + ' .ep input');
     await input.focus();
     await input.fill(id);
-    await input.press('Enter');
-    await input.blur();
+    await el(selector + ' .ep .list button').filter({ hasText: id }).first().click();
   };
   await chooseEntity('.entity', 'vacuum.demo');
   assert.equal(await page.evaluate(() => window.settings().battery), 'sensor.demo_battery');

@@ -3,6 +3,7 @@
   import { conn } from '../lib/ha.svelte.js';
   import { mappedRooms, mapSource, robotTargets, isRest980 } from '../lib/vacuum.js';
   import { manualRooms } from '../lib/vacuumScript.js';
+  import VacuumMap from './VacuumMap.svelte';
   import { rectangle, validPolygon } from '../lib/roomGeometry.js';
 
   let { obj, onupdate } = $props();
@@ -31,6 +32,13 @@
   $effect(() => {
     if (!rooms.some(room => room.id === id)) id = rooms[0]?.id || '';
   });
+
+  let testing = $state(false), preview = $state([]);
+  const layer = $derived(!!rooms.find(r => r.id === id)?.zone);
+  const testRegions = $derived(regions.filter(r => rooms.some(room => room.id === r.id && !!room.zone === layer)));
+  function testPick(key) {
+    preview = preview.includes(key) ? preview.filter(v => v !== key) : [...preview, key];
+  }
 
   const clamp = n => Math.round(Math.max(0, Math.min(1, n)) * 10000) / 10000;
   function place(ev) {
@@ -87,6 +95,20 @@
         <option>Rectangle</option><option>Polygon</option>
       </select>
     </div>
+    {#if regions.length}
+      <div class="row">
+        <button type="button" aria-pressed={testing} onclick={() => { testing = !testing; preview = []; }}>
+          {testing ? 'Back to drawing' : 'Test map'}
+        </button>
+        <span>{testRegions.length} active · {layer ? 'Zones' : 'Rooms'}</span>
+      </div>
+    {/if}
+    {#if testing && regions.length}
+      <div class="preview">
+        <VacuumMap {src} regions={testRegions} {rooms} activeGroups={new Map()} chosen={preview} pick={testPick} locked={false} />
+      </div>
+      <p aria-live="polite">{preview.map(key => rooms.find(r => r.id === key)?.name).filter(Boolean).join(' → ') || 'Tap a saved region to test it. No cleaning commands are sent.'}</p>
+    {:else}
     <p>Tap {tool === 'Rectangle' ? 'two opposite corners' : 'at least three corners in order'}. Or move with arrows (Shift for larger steps) and press Space to place a point.</p>
     <button class="canvas" type="button" disabled={!loaded} onclick={place} onkeydown={move}
       aria-label="Place point at {Math.round(cursor[0]*100)}%, {Math.round(cursor[1]*100)}%">
@@ -105,6 +127,7 @@
       <button type="button" disabled={!points.length} onclick={() => points = points.slice(0,-1)}>Undo point</button>
       <button type="button" disabled={!loaded || !id || !validPolygon(shape)} onclick={save}>{regions.some(r => r.id === id) ? 'Replace' : 'Save'} region</button>
     </div>
+    {/if}
   {/if}
   {#if regions.length && !script && !rest980}
     <p>Optional: give rooms the same group name to select them together in Groups mode.</p>
@@ -112,13 +135,13 @@
   {#each regions as region (region.id)}
     <div class="row">
       <span>{rooms.find(r => r.id === region.id)?.name || region.id}</span>
-      {#if targets.length && !targets.some(r => r.id === region.id)}
+      {#if rooms.length && !rooms.some(r => r.id === region.id)}
         <select aria-label="Reassign {region.id}" value="" onchange={ev => {
           const next = ev.currentTarget.value;
           if (next) onupdate(regions.map(r => r.id === region.id ? { ...r, id: next } : r));
         }}>
           <option value="">Reassign region…</option>
-          {#each targets.filter(r => !regions.some(saved => saved.id === r.id)) as target}
+          {#each rooms.filter(r => !regions.some(saved => saved.id === r.id)) as target}
             <option value={target.id}>{target.zone ? 'Zone' : 'Room'} · {target.name}</option>
           {/each}
         </select>
@@ -142,8 +165,10 @@
   .row button { padding: 6px 12px; color: inherit; background: rgba(128,128,128,.18); border: 0; border-radius: 8px; }
   .row button:disabled { opacity: .5; cursor: default; }
   .row select:focus-visible { outline: 2px solid #409ad8; }
+  .preview { position: relative; height: 240px; }
   .canvas { background: rgba(128,128,128,.1); display: block; position: relative; width: 100%; height: auto; padding: 0; border: 0; cursor: crosshair; touch-action: manipulation; }
   img { display: block; width: 100%; }
+  svg, img, i { pointer-events: none; }
   svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   polygon { fill: #4fb4ff44; stroke: #409ad8; stroke-width: 2; }
   .active { stroke: #00e9aa; fill: #00be8980; }

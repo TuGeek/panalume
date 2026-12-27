@@ -1,7 +1,12 @@
 <script>
-  import { badgePoint } from '../lib/roomGeometry.js';
+  import { badgePoint, regionAt } from '../lib/roomGeometry.js';
   let { src, regions, rooms, activeGroups, chosen, pick, locked, ready = $bindable(false) } = $props();
   let width = $state(0), height = $state(0);
+  function locate(event) {
+    const box = event.currentTarget.getBoundingClientRect();
+    const hit = regionAt(regions, (event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
+    if (!locked && hit) pick(hit.id);
+  }
   function outline(points) {
     return 'polygon(' + points.map(([x, y]) => x * 100 + '% ' + y * 100 + '%').join(', ') + ')';
   }
@@ -31,13 +36,16 @@
         {/if}
       {/each}
     </div>
+    <button class="surface" type="button" aria-hidden="true" tabindex="-1" disabled={locked}
+      style:width="{width}px" style:height="{height}px" onclick={locate}></button>
   {/if}
 </div>
 
 <style>
   .stage { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; }
   img { max-width: 100%; max-height: 100%; min-width: 0; }
-  .overlay { position: absolute; }
+  .overlay { position: absolute; pointer-events: none; }
+  .surface { inset: auto; }
   button {
     position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0;
     appearance: none; outline: none; background: transparent; touch-action: manipulation;
@@ -45,6 +53,6 @@
   }
   button[aria-pressed=true] { background: rgb(0 190 137 / 32%); }
   button:disabled { cursor: default; }
-  button:focus-visible { background: rgb(255 186 55 / 45%); }
+  .overlay button:focus-visible { background: rgb(255 186 55 / 45%); }
   b { position: absolute; transform: translate(-50%, -50%); pointer-events: none; border-radius: 50%; min-width: 22px; line-height: 22px; font-size: 14px; text-align: center; background: #063e3b; color: white; box-shadow: 0 0 0 1px white; }
 </style>

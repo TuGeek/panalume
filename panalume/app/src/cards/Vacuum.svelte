@@ -45,7 +45,7 @@
   import { mappedRooms, mapSource, robotTargets } from '../lib/vacuum.js';
   import { validPolygon } from '../lib/roomGeometry.js';
   import VacuumMap from '../components/VacuumMap.svelte';
-  let { props, w = 300, h = 250 } = $props();
+  let { props, editing = false, w = 300, h = 250 } = $props();
   const show = (k) => !props.hide?.[k];
 
   const e = $derived(ent(props.entity));
@@ -185,6 +185,14 @@
   const small = $derived(h < 150 || w < 240);
   // The map takes the big button's place when there's room and the buttons underneath can start it.
   const showMap = $derived(!!mapUrl && show('controls') && !dead && h >= 280 && w >= 240);
+  const mapHint = $derived.by(() => {
+    if (!showMap || !props.interactive_map || locked) return '';
+    if (!show('rooms')) return 'Enable Rooms to select on the map.';
+    if (editing) return 'Test regions in the editor or exit edit mode to select.';
+    if (!rooms.length) return 'Waiting for rooms. Check the vacuum or room script.';
+    if (!visibleRegions.length) return 'Draw or reassign regions for this layer in Room regions.';
+    return '';
+  });
   const hideChips = $derived(showMap && mapReady && visibleRegions.length && props.hide_room_chips);
   // Manual groups are only used for HA area mappings.
   const groups = $derived.by(() => {
@@ -242,19 +250,20 @@
       {/if}
       {#if hasBatt}<span class="chip" class:low={batt <= 15}><Icon icon={battIcon} size="1em" />{formatNumber(batt, 0)}%</span>{/if}
     </div>
-    <div class="mid" class:withmap={showMap} class:none={noOrb && !showMap}>
+    <div class="mid" data-stop={showMap && props.interactive_map ? true : undefined} class:withmap={showMap} class:none={noOrb && !showMap}>
       {#if showMap && regions.length}
         <VacuumMap src={mapUrl} regions={visibleRegions} {rooms} {activeGroups} {chosen} {pick} {locked} bind:ready={mapReady} />
       {:else if showMap}<img class="map" src={mapUrl} alt="Map" />
       {:else if !noOrb}<button class="orb" class:dead style="width:{ringSize}px;height:{ringSize}px" onclick={main} data-stop disabled={dead} aria-label={mainLabel}>{@render orb(ringSize)}</button>{/if}
     </div>
     <div class="foot">
+      {#if mapHint}<div class="sub">{mapHint}</div>{/if}
       <div class="big">{show('state') ? label : ''}</div>
       {#if problem}<div class="sub bad">{problem}</div>
       {:else if stats.length}<div class="sub">{stats.map((x) => stateText(x)).join(' · ')}</div>{/if}
     </div>
-    {#if split && chosen.length}
-      <div class="sub" aria-live="polite">{chosen.map(id => rooms.find(r => r.id === id).name).join(' → ')}</div>
+    {#if split}
+      <div class="sub selection-order" aria-live="polite">{chosen.map(id => rooms.find(r => r.id === id).name).join(' → ')}</div>
     {/if}
     {#if rooms.length && !hideChips}
       <div class="rooms" class:stable={showMap && regions.length} class:large={props.big_rooms} data-stop role="group" aria-label="Rooms">
@@ -350,6 +359,7 @@
   .foot { display: flex; flex-direction: column; align-items: center; gap: 2px; }
   .big { font-weight: 600; font-size: 1.1em; color: var(--c); min-height: 1.3em; }
   .sub { font-size: .8em; color: var(--muted); }
+  .selection-order { flex: none; height: 1.4em; white-space: nowrap; overflow-x: auto; text-align: center; scrollbar-width: none; }
   .sub.bad { color: #ff8a8a; }
   .btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: center; }
   .btns.side { flex-wrap: nowrap; flex: none; }

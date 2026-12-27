@@ -34,3 +34,16 @@ export function badgePoint(points) {
   }
   return point || points[0];
 }
+
+// Resolve taps in normalized image space, independent of CSS zoom and clipping.
+export function regionAt(regions, x, y) {
+  for (let k = regions.length - 1; k >= 0; k--) {
+    const points = regions[k].points;
+    let inside = false;
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const [a, b] = points[i], [u, v] = points[j];
+      if ((b > y) !== (v > y) && x < a + (u - a) * (y - b) / (v - b)) inside = !inside;
+    }
+    if (inside) return regions[k];
+  }
+}
