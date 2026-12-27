@@ -1,8 +1,8 @@
 name: Panalume i18n (TuGeek)
-version: "0.44.2"
+version: "0.44.3"
 slug: panalume_i18n
-description: Unofficial Panalume dashboard with English and Spanish support. Built locally from the TuGeek fork.
-url: https://github.com/TuGeek/panalume/tree/ha-i18n
+description: Unofficial Panalume dashboard with English, Spanish and interactive vacuum maps. Built locally from the TuGeek fork.
+url: https://github.com/TuGeek/panalume/tree/main
 arch:
   - aarch64
   - amd64

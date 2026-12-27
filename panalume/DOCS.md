@@ -1,6 +1,8 @@
 # Panalume i18n (TuGeek)
 
-This unofficial build uses the ha-i18n branch of the TuGeek fork. Add `https://github.com/TuGeek/panalume#ha-i18n` to the Home Assistant app store repositories. The initial local build can take several minutes.
+This unofficial build uses the main branch of the TuGeek fork. Add `https://github.com/TuGeek/panalume` to the Home Assistant app store repositories. The initial local build can take several minutes.
+
+Installations pinned to `#ha-i18n` track a different branch. Export the dashboard before switching repositories. The app slug remains `panalume_i18n`. See the [vacuum map guide](https://github.com/TuGeek/panalume/blob/main/docs/vacuum-map.md) for room and zone setup.
 
 This installation has its own data. Export your dashboard from the original app and import it here before removing any previous installation. Change the language under **Layout → Language**.
 

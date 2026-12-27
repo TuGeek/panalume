@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.44.3
+
+- Bring the TuGeek English and Spanish dashboard and editor to the main branch.
+- Add optional interactive vacuum maps with ordered selection, saved zones, device detection and custom cleaning scripts.
+- Keep the TuGeek Home Assistant app slug and local builds.
+
 ## 0.44.1
 
 - **NAS card** (thanks, [@JizzMann](https://github.com/JizzMann)). It now keeps its readings up to date by itself. In 0.44.0 it only showed them after opening the editor.
