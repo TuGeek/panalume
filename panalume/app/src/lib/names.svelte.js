@@ -1,3 +1,4 @@
+import { tr } from './messages.js';
 // Entity names as Home Assistant 2026.11 builds them ("Name it once"): from the
 // entity's own name and its device's, out of the entity and device registries, the
 // way Home Assistant's frontend does. An entity with no name of its own (the device's
@@ -26,7 +27,7 @@ async function load() {
   try {
     const [e, d, a] = await Promise.all([send({ type: 'config/entity_registry/list_for_display' }), send({ type: 'config/device_registry/list' }), send({ type: 'config/area_registry/list' })]);
     ents.clear();
-    for (const x of e?.entities || []) ents.set(x.ei, { en: x.en, di: x.di, np: x.np });
+    for (const x of e?.entities || []) ents.set(x.ei, { en: x.en, di: x.di, np: x.np, platform: x.pl });
     devs.clear();
     const devArea = new Map();
     for (const x of d || []) {
@@ -44,13 +45,14 @@ async function load() {
     areas = { ready: true, areas: (a || []).map((x) => ({ area_id: x.area_id, name: x.name })), byArea, hidden, error: '' };
   } catch (err) {
     console.warn('registries', err);
-    if (!areas.ready) areas = { ...areas, error: 'Could not read Home Assistant areas. Retry or select entities manually.' };
+    if (!areas.ready) areas = { ...areas, error: tr("Could not read Home Assistant areas. Retry or select entities manually.") };
   }
 }
 /** Areas and the entities in each, as read from Home Assistant (reactive). */
 export const areaRegistry = () => areas;
 /** Every entity id in Home Assistant's registry (reactive; empty until it's read). */
 export const registryIds = () => [...ents.keys()];
+export const entityPlatform = id => ents.get(id)?.platform;
 /** The other entities on the same device as `id`, from Home Assistant's registry ([] until it's read). */
 export function deviceSiblings(id) {
   const d = ents.get(id)?.di;

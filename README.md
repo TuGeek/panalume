@@ -33,7 +33,7 @@ Panalume is a Home Assistant **app** that gives you a dashboard you design in th
 - **Groups & multi-select** — rooms move as one; select several cards to group, align, size or space them evenly, or show / hide the same part on all of them at once. Copy cards to another view. Undo, duplicate, keyboard nudging.
 - **Fast** — a ~75 KB (gzipped) Svelte app that only subscribes to the entities your cards use.
 - **Stays in your home** — Panalume talks only to your own Home Assistant, with no analytics or telemetry. The only outside requests are ones you choose: icons from other icon sets (via Iconify) or a Google font.
-- **Your language** — states show in Home Assistant's language, using its own translations.
+- **Your language** — the dashboard and editor follow your Home Assistant language, with English and Spanish available. Choose **Edit dashboard → Layout → Language** to override it on this browser. Home Assistant supplies state and attribute translations. [Add a language](CONTRIBUTING.md#adding-a-language).
 
 ## Energy, front and centre
 
@@ -85,7 +85,7 @@ Detects Samsung SmartThings washers, Home Connect (Bosch / Neff / Siemens) dishw
 
 <table><tr>
 <td width="55%"><img src="docs/screenshots/airfryer.webp" alt="Air fryer card"><br><sub><b>Air fryer</b>: works on any smart plug with a power sensor. Cooking, paused or finished, and a timer for the whole cook; taking the basket out to shake the food doesn't stop the clock (you choose how long a power cut may last, 3 minutes by default).</sub></td>
-<td width="45%"><img src="docs/screenshots/vacuum.webp" alt="Robot vacuum card"><br><sub><b>Robot vacuum</b>: status, battery, area and time cleaned, Start / Pause / Dock, Locate, suction power, cleaning mode, cleaning chosen rooms, the map and a map picker (Roborock, Ecovacs, Dreame, Valetudo and others detected automatically).</sub></td>
+<td width="45%"><img src="docs/screenshots/vacuum.webp" alt="Robot vacuum card"><br><sub><b><a href="docs/vacuum-map.md">Robot vacuum</a></b>: status, battery, area and time cleaned, Start / Pause / Dock, Locate, suction power, cleaning mode, cleaning chosen rooms, the map and a map picker (Roborock, Ecovacs, Dreame, Valetudo and others detected automatically).</sub></td>
 </tr></table>
 
 **Lawn mower**: start, pause and dock, battery, the mower's activity and next start (Husqvarna, Gardena, Worx and others detected automatically).
